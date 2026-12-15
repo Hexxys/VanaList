@@ -1,0 +1,77 @@
+local tasks = require('tasks')
+local commands = {}
+
+local help = {
+    '/todo add <task> [@6m30s or --timer 1h30m]   |   /todo list',
+    '/todo done <id>   |   restore <id>   |   delete <id>   |   clear completed',
+    '/todo show   |   hide   |   collapse   |   expand   |   lock   |   unlock',
+    '/todo settings   |   resetpos   |   help',
+}
+
+function commands.handle(e, cfg, ui, save, message, loggedIn)
+    local prefix, rest = e.command:match('^%s*(%S+)%s*(.-)%s*$')
+    prefix = (prefix or ''):lower()
+    if prefix ~= '/todo' and prefix ~= '/vanalist' and prefix ~= '/vl' then return end
+    e.blocked = true
+    local cmd, args = rest:match('^(%S*)%s*(.*)$')
+    cmd = cmd:lower()
+    if cmd == 'inputdebug' then
+        local t = ui.trace
+        return message(('Enter counts: submit=%d windows=%d buffer=%d poll=%d'):format(
+            t.submit, t.windows, t.buffer, t.poll))
+    end
+    if cmd == 'help' then
+        for _, line in ipairs(help) do message(line) end
+        return
+    end
+    if not loggedIn then return message('Log in to use your character list.') end
+    if cmd == 'add' then
+        local start, stop = args:lower():find('%-%-timer%f[%s%z]')
+        local duration
+        if start and (start == 1 or args:sub(start-1, start-1):match('%s')) then
+            duration = tasks.duration(args:sub(stop+1))
+            if not duration then return message('Use a timer from 1s to 365d, e.g. --timer 1h30m.') end
+            args = args:sub(1, start-1)
+        end
+        local task, err = tasks.put(cfg, nil, args, duration, cfg.chat, cfg.sound, os.time())
+        if not task then return message(err) end
+        message(('Added #%d: %s'):format(task.id, task.title))
+    elseif cmd == 'list' then
+        local rows = tasks.view(cfg)
+        if #rows == 0 then message('No tasks yet.') end
+        local now = os.time()
+        for _, task in ipairs(rows) do
+            local timer = not task.done and task.due > 0 and ('  ' .. tasks.remaining(task.due - now)) or ''
+            message(('#%d [%s] %s%s'):format(task.id, task.done and 'x' or ' ', task.title, timer))
+        end
+        return
+    elseif cmd == 'clear' and args:lower() == 'completed' then
+        message(('Removed %d completed tasks.'):format(tasks.clearDone(cfg)))
+    elseif cmd == 'done' or cmd == 'restore' or cmd == 'delete' then
+        local task = tasks.find(cfg, tonumber(args))
+        if not task then return message('Unknown task ID. Use /todo list.') end
+        if cmd == 'delete' then
+            tasks.remove(cfg, task.id)
+        else
+            task.done = cmd == 'done'
+        end
+    elseif cmd == 'show' or cmd == 'expand' then
+        cfg.visible, cfg.collapsed = true, false
+    elseif cmd == 'hide' then
+        cfg.visible = false
+    elseif cmd == 'collapse' then
+        cfg.visible, cfg.collapsed = true, true
+    elseif cmd == 'lock' or cmd == 'unlock' then
+        cfg.locked = cmd == 'lock'
+    elseif cmd == 'resetpos' then
+        cfg.x, cfg.y, cfg.visible = 30, 160 + (cfg.grow_up and ui.height or 0), true
+    elseif cmd == '' or cmd == 'settings' then
+        ui.options[1] = not ui.options[1]
+        return
+    else
+        return message('Unknown command. Try /todo help.')
+    end
+    save()
+end
+
+return commands

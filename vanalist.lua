@@ -1,0 +1,145 @@
+addon.name = 'vanalist'
+addon.author = 'Hexxys'
+addon.version = '1.0.0'
+addon.desc = 'A per-character task list with optional countdowns and reminders.'
+
+require('common')
+local ffi = require('ffi')
+local bit = require('bit')
+local settings = require('settings')
+local chat = require('chat')
+local tasks = require('tasks')
+local commands = require('commands')
+local visibility = require('visibility')
+local hud = require('hud')
+
+local cfg = settings.load(T{
+    tasks = T{}, next_id = 1,
+    x = 30, y = 160, visible = true, collapsed = false, locked = false,
+    grow_up = false, group_done = true, chat = false, sound = false, warning = 300,
+    hide_while_zoning = true, hide_while_cutscene = true,
+    hide_while_map = true, hide_while_chat = false,
+    width = 330, rows = 7, scale = 1, opacity = 0.90, padding = 10,
+    colors = T{
+        background = T{ 0.045, 0.067, 0.105, 1 },
+        text = T{ 0.92, 0.95, 0.99, 1 },
+        accent = T{ 0.45, 0.89, 0.79, 1 },
+        muted = T{ 0.56, 0.62, 0.70, 1 },
+        warning = T{ 1, 0.79, 0.37, 1 },
+        due = T{ 1, 0.43, 0.42, 1 },
+    },
+})
+
+local ui = hud.new(settings.server_id)
+local lastTick
+local function save()
+    ui.rows = nil
+    settings.save()
+end
+
+local function message(text)
+    print(chat.header('VanaList'):append(chat.message(text)))
+end
+
+local function notify(task)
+    if task.chat then message('Due: ' .. task.title) end
+    if task.sound then ashita.misc.play_sound(addon.path .. '\\chime.wav') end
+end
+
+settings.register('settings', 'vanalist_settings', function(nextCfg)
+    hud.releaseCursor(ui)
+    cfg = nextCfg
+    ui = hud.new(settings.server_id)
+    lastTick = nil
+end)
+
+ashita.events.register('load', 'vanalist_load', function()
+    visibility.InitPointers()
+end)
+
+ashita.events.register('command', 'vanalist_command', function(e)
+    commands.handle(e, cfg, ui, save, message, settings.logged_in)
+end)
+
+-- Windows messages, buffered DirectInput and keyboard state can arrive in
+-- different frames. A neutral poll must not cancel a buffered key-down.
+local enter, keypadEnter = 0x1C, 0x9C
+local function editing()
+    return settings.logged_in and cfg.visible and not cfg.collapsed
+        and (ui.typing or ui.enterSubmitted or ui.captureEnter or ui.pendingEnter)
+end
+
+ashita.events.register('key', 'vanalist_return', function(e)
+    if e.wparam ~= 0x0D then return end
+    local code = bit.band(e.lparam, 0x01000000) ~= 0 and keypadEnter or enter
+    local down = bit.band(e.lparam, 0x80000000) == 0
+    local repeatPress = bit.band(e.lparam, 0x40000000) ~= 0
+    if down and editing() then
+        ui.windowsHeld[code] = true
+        if ui.typing and not repeatPress then ui.pendingEnter = true end
+    elseif down and not repeatPress then
+        ui.windowsHeld[code] = nil
+    end
+    if ui.windowsHeld[code] then
+        e.blocked = true
+        if down then ui.trace.windows = ui.trace.windows + 1 end
+        if not down then ui.windowsHeld[code] = nil end
+    end
+end)
+
+ashita.events.register('key_data', 'vanalist_enter', function(e)
+    local key = e.key
+    if key ~= enter and key ~= keypadEnter then return end
+    if e.down and (editing() or ui.windowsHeld[key]) then ui.dataHeld[key] = true end
+    if ui.dataHeld[key] then
+        e.blocked = true
+        if e.down then
+            ui.trace.buffer = ui.trace.buffer + 1
+        else
+            ui.dataHeld[key], ui.stateHeld[key] = nil, nil
+            ui.enterSubmitted = false
+        end
+    end
+end)
+
+local function filterEnter(keys, size, key, focused)
+    if key >= size then return end
+    if keys[key] == 0 then
+        ui.stateHeld[key] = nil
+    elseif focused or ui.dataHeld[key] or ui.windowsHeld[key] or ui.stateHeld[key] then
+        ui.stateHeld[key] = true
+        keys[key] = 0
+        ui.trace.poll = ui.trace.poll + 1
+    end
+end
+
+ashita.events.register('key_state', 'vanalist_enter_state', function(e)
+    local focused = editing()
+    if not focused and not next(ui.dataHeld) and not next(ui.windowsHeld) and not next(ui.stateHeld) then return end
+    if not e.size or not e.data_raw or e.data_raw == 0 then return end
+    local keys = ffi.cast('uint8_t*', e.data_raw)
+    if keys == nil then return end
+    filterEnter(keys, e.size, enter, focused)
+    filterEnter(keys, e.size, keypadEnter, focused)
+end)
+
+ashita.events.register('d3d_present', 'vanalist_frame', function()
+    ui.enterSubmitted = false
+    if not settings.logged_in then hud.releaseCursor(ui); return end
+    local now = os.time()
+    if now ~= lastTick then
+        lastTick = now
+        if tasks.expire(cfg, now, notify) then save() end
+    end
+    if not visibility.ShouldHide(cfg) then
+        hud.render(ui, cfg, save, now)
+    else
+        hud.release(ui, save)
+    end
+    hud.settings(ui, cfg, save)
+end)
+
+ashita.events.register('unload', 'vanalist_unload', function()
+    hud.releaseCursor(ui)
+    save()
+end)

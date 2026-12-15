@@ -1,0 +1,350 @@
+-- Run from the project root with LuaJIT. No game installation required.
+local tasks = require('tasks')
+assert(tasks.duration('1D 2h 3m4s') == 93784)
+assert(tasks.duration('365d') == 31536000)
+for _, bad in ipairs({ '', '0s', '-1m', '1.5h', '5', '1s junk', '366d' }) do
+    assert(not tasks.duration(bad), bad)
+end
+assert(tasks.remaining(360001) == '100:00:01')
+assert(tasks.remaining(0) == 'Due')
+local list = { next_id = 1, tasks = {}, group_done = true }
+local function add(title)
+    return assert(tasks.put(list, nil, title, 20, true, false, 100))
+end
+assert(not tasks.put(list, nil, '    ', nil, true, false, 100))
+local a, b, c = add('A'), add('B'), add('C')
+a.done = true
+local rows, open = tasks.view(list)
+assert(open == 2 and rows[3] == a and list.tasks[1] == a)
+assert(not tasks.move(list, b.id, a.id))
+assert(tasks.move(list, b.id, c.id) and list.tasks[3] == b)
+assert(tasks.put(list, c.id, '  Different  ', nil, false, true, 116))
+assert(c.due == 120 and c.title == 'Different')
+tasks.put(list, b.id, 'B', 0, true, false, 119)
+local count = 0
+local function notify(t) count = count + 1; assert(t == c) end
+assert(not tasks.expire(list, 119, notify))
+assert(tasks.expire(list, 120, notify))
+assert(not tasks.expire(list, 150, notify) and count == 1)
+tasks.put(list, c.id, 'Restart', 10, false, true, 150)
+assert(tasks.expire(list, 9999, notify) and count == 2)
+assert(tasks.clearDone(list) == 1 and add('D').id == 4)
+
+local quick = { next_id = 1, tasks = {} }
+local function quickAdd(text, seconds)
+    return tasks.put(quick, nil, text, seconds, false, false, 100)
+end
+for _, text in ipairs({ 'Check @0s', 'Check @366d', '@5m', 'Check @1m @2s', 'Check @1m30' }) do
+    assert(not quickAdd(text), text)
+end
+assert(not quickAdd('Check @1h', 60) and quick.next_id == 1)
+for _, text in ipairs({ 'Mail test@example.com', 'Ask @friend', 'Check @1h later', 'Meet@5m' }) do
+    local item = assert(quickAdd(text))
+    assert(item.title == text and item.due == 0)
+end
+local item = assert(quickAdd('  Ask @friend   @1D2h3M4s  '))
+assert(item.title == 'Ask @friend' and item.due == 93884)
+assert(tasks.put(quick, item.id, 'Updated @5m', nil, false, false, 200))
+assert(item.title == 'Updated' and item.due == 500)
+
+-- Run the real entry point and callbacks against a scripted ImGui host.
+local function noop() end
+local function yes() return true end
+local now, sounds, saves, messages = 1000, 0, 0, {}
+os.time = function() return now end
+local cfg, switch
+local events = {}
+addon = { path = 'mock' }
+ashita = {
+    events = { register = function(name, _, callback) events[name] = callback end },
+    misc = { play_sound = function() sounds = sounds + 1 end },
+}
+T = function(t) return t end
+package.loaded.common = {}
+local settings = {
+    logged_in = true,
+    load = function(defaults) cfg = defaults; return cfg end,
+    register = function(_, _, callback) switch = callback end,
+    save = function() saves = saves + 1 end,
+}
+package.loaded.settings = settings
+package.loaded.chat = {
+    header = function() return { append = function(_, msg) return msg end } end,
+    message = function(msg) return msg end,
+}
+local report = print
+print = function(msg) table.insert(messages, msg) end
+
+local labelX, cursorX, top, headerWidth
+local infoText = {}
+local frame, item, id, captures, depth = {}, '', nil, 0, 0
+local function push() depth = depth + 1 end
+local function pop(n) depth = depth - (n or 1); assert(depth >= 0) end
+local function point() return 0, 0 end
+ImGuiKey_Enter, ImGuiKey_KeypadEnter = 525, 627
+local ioState = { MouseDrawCursor = false }
+ImGuiHoveredFlags_ChildWindows = 1
+local im = {
+    GetIO = function() return ioState end,
+    IsWindowHovered = function(flags)
+        assert(flags == ImGuiHoveredFlags_ChildWindows)
+        return frame.hovered
+    end,
+    Begin = yes, End = noop, BeginChild = yes, EndChild = noop,
+    BeginTabBar = yes, BeginTabItem = yes, EndTabBar = noop, EndTabItem = noop,
+    PushTextWrapPos = push, PopTextWrapPos = pop,
+    PushStyleColor = push, PopStyleColor = pop, PushStyleVar = push, PopStyleVar = pop,
+    PushID = function(key) id = key; push() end, PopID = function() id = nil; pop() end,
+    PushClipRect = push, PopClipRect = pop, PushFont = push, PopFont = pop, GetFont = noop,
+    SetNextWindowPos = function(pos, _, pivot) top = pos[2] - pivot[2] * (frame.height or 100) end,
+    GetWindowPos = function() return 30, top end,
+    GetWindowHeight = function() return frame.height or 100 end,
+    SetWindowPos = function(pos) top = pos[2] end,
+    BeginCombo = yes, Selectable = function(label) return frame.direction == label end, EndCombo = noop,
+    SetNextWindowSize = noop, SetNextWindowSizeConstraints = noop,
+    GetFrameHeight = function() return 20 end, GetContentRegionAvail = function() return frame.width or 300, 200 end,
+    GetTextLineHeight = function() return 14 end, GetFontSize = function() return 14 end,
+    GetCursorScreenPos = point, SetCursorScreenPos = function(pos) cursorX = pos[1] end, Dummy = noop, GetScrollY = point,
+    GetMousePos = function() return 5, frame.y or 0 end, CalcTextSize = function(s) return #s * 7, 14 end,
+    SetScrollHereY = noop, AlignTextToFramePadding = noop, SameLine = noop, Separator = noop,
+    SetNextItemWidth = noop, TextUnformatted = function(text)
+        if frame.collect then table.insert(infoText, text) end
+        if text == 'Buy oils' then labelX = cursorX end
+    end, TextColored = noop, SetKeyboardFocusHere = noop,
+    Checkbox = noop, SliderFloat = noop, SliderInt = noop, ColorEdit4 = noop,
+    IsItemClicked = function(button) return button == 1 and frame.right and id == frame.id end,
+    IsItemHovered = noop, IsAnyItemActive = noop, IsMouseDown = function() return frame.drag end,
+    IsMouseDragging = function() return frame.drag end,
+    Button = function(label, size)
+        if label:find('###handle') then
+            headerWidth = size[1]
+            if frame.width == 211 then assert(label == 'VanaList###handle') end
+        end
+        item = label
+        return label == frame.click and (not frame.id or id == frame.id)
+    end,
+    SmallButton = noop, BeginPopupContextItem = function() return frame.menu and id == frame.id end,
+    MenuItem = function(label) return frame.menu == label end, EndPopup = noop,
+    InputTextWithHint = function(label, hint, buf)
+        if label == '##title' then assert(hint == 'Add a task...' or hint == 'Edit task') end
+        item = label
+        if frame[label] then buf[1] = frame[label] end
+        return frame.enter == label
+    end,
+    IsKeyDown = function(code) return frame.held == code end,
+    IsKeyPressed = function() return frame.escape end,
+    IsItemActive = function() return (frame.move and item:find('###handle')) or (frame.drag and id == frame.id and item == '::') or item == frame.typing end,
+    SetNextFrameWantCaptureKeyboard = function() captures = captures + 1 end,
+}
+package.loaded.imgui = im
+for _, name in ipairs({ 'NoDecoration', 'NoMove', 'NoSavedSettings', 'NoFocusOnAppearing', 'AlwaysAutoResize', 'NoNav' }) do
+    _G['ImGuiWindowFlags_' .. name] = 0
+end
+dofile('vanalist.lua')
+events.load()
+local function render(action)
+    frame = action or {}
+    events.d3d_present()
+    assert(depth == 0)
+end
+local function command(text)
+    local e = { command = text }
+    events.command(e)
+    return e.blocked
+end
+local function key(code, down)
+    local e = { key = code, down = down }
+    events.key_data(e)
+    return e.blocked
+end
+local ffi = require('ffi')
+local function poll(code, down, size)
+    local keys = ffi.new('uint8_t[256]')
+    keys[code] = down and 128 or 0
+    keys[0x20] = 128
+    events.key_state({data_raw = keys, size = size or 256})
+    assert(keys[0x20] == 128)
+    return keys[code]
+end
+render()
+assert(poll(0x1C, true) == 128 and poll(0x9C, true) == 128)
+assert(not key(0x1C, true) and not key(0x1C, false))
+render({ typing = '##title', ['##title'] = 'cancel' })
+render({ escape = true })
+assert(captures == 1 and #cfg.tasks == 0)
+render({ typing = '##title' })
+assert(not key(0x20, true) and key(0x1C, true))
+assert(poll(0x1C, true) == 0)
+render({ ['##title'] = 'Buy oils', enter = '##title', hovered = true })
+assert(ioState.MouseDrawCursor)
+render({ hovered = true })
+assert(ioState.MouseDrawCursor)
+assert(poll(0x1C, true) == 0)
+assert(key(0x1C, false) and not key(0x1C, true))
+assert(poll(0x1C, true) == 128)
+render({ id = 'task1', right = true })
+assert(ioState.MouseDrawCursor)
+render({ id = 'task1', menu = 'open' })
+assert(ioState.MouseDrawCursor)
+render({ id = 'task1', menu = 'open' })
+assert(ioState.MouseDrawCursor)
+assert(not key(0x1C, false))
+render()
+assert(not ioState.MouseDrawCursor)
+render({ hovered = true })
+assert(not ioState.MouseDrawCursor)
+assert(labelX == 6 + 4 * 7) -- left inset, three marker characters and a space
+render({ click = '+##timer', ['##title'] = 'Dynamis' })
+render({ typing = '##duration' })
+ioState.MouseDrawCursor = true -- Another addon enabled it first.
+render({ ['##duration'] = '2h', enter = '##duration', hovered = true })
+assert(poll(0x9C, true, 128) == 128)
+assert(poll(0x9C, true) == 0 and key(0x9C, true))
+render()
+assert(poll(0x9C, true) == 0)
+assert(key(0x9C, false) and poll(0x9C, false) == 0)
+assert(poll(0x9C, true) == 128)
+render()
+assert(ioState.MouseDrawCursor)
+ioState.MouseDrawCursor = false
+assert(not key(0x9C, true) and not key(0x9C, false))
+assert(#cfg.tasks == 2 and cfg.tasks[2].due == 8200)
+render({ id = 'task2', menu = 'Edit / timer' })
+assert(ioState.MouseDrawCursor)
+render({ ['##title'] = 'Check gardening', click = 'Save' })
+assert(cfg.tasks[2].due == 8200 and cfg.tasks[2].title == 'Check gardening')
+render({ drag = true, id = 'task2' })
+render({ y = 1 })
+assert(cfg.tasks[1].id == 2)
+render({ click = '##task', id = 'task1' })
+assert(cfg.tasks[2].done)
+render()
+assert(labelX == 6 + 4 * 7)
+render({ menu = 'Restore', id = 'task1' })
+assert(not cfg.tasks[2].done)
+render({ click = '##task', id = 'task1' })
+render({ click = '##task', id = 'task1' })
+assert(#cfg.tasks == 1)
+render({ click = 'Info', width = 211, collect = true })
+assert(headerWidth == 211 - (7 * 7 + 12) - (4 * 7 + 12) - 20 - 18)
+local reference = table.concat(infoText, ' ')
+assert(reference:find('@6m30s') and reference:find('365 days') and reference:find('/todo list'))
+infoText = {}
+render({ click = 'Info', collect = true })
+assert(not table.concat(infoText, ' '):find('@6m30s'))
+assert(not command('/other') and command('/vl settings'))
+render()
+assert(not cfg.grow_up and top == 160)
+render({ direction = 'Up' })
+assert(cfg.grow_up and cfg.y == 260)
+render()
+assert(top == 160)
+render({ height = 140 })
+assert(top == 120)
+render({ height = 140, move = true, y = 125 })
+render({ height = 140, move = true, y = 185 })
+render({ height = 140 })
+assert(top == 180 and cfg.y == 320)
+command('/todo resetpos')
+render({ height = 100 })
+assert(top == 200 and cfg.y == 300)
+render({ height = 100, direction = 'Down' })
+command('/todo resetpos')
+render({ direction = 'Up' })
+command('/todo collapse')
+render({ height = 40 })
+assert(top == 220)
+command('/todo expand')
+render({ height = 300 })
+assert(top == 0 and cfg.y == 260)
+render({ height = 140, direction = 'Down' })
+assert(not cfg.grow_up and cfg.y == 120)
+render({ height = 180 })
+assert(top == 120)
+command('/todo resetpos')
+assert(cfg.y == 160)
+-- The HUD timer is silent by default. Opting in only affects new timers.
+assert(cfg.chat == false and cfg.sound == false)
+assert(cfg.tasks[1].chat == false and cfg.tasks[1].sound == false)
+cfg.chat, cfg.sound = true, true
+assert(command('/todo add First --timer 30s'))
+assert(command('/todo add Second --timer 1h 20m'))
+assert(command('/todo add Invalid --timer 0s'))
+assert(#cfg.tasks == 3 and cfg.tasks[3].due == 5800)
+command('/todo hide')
+now = 1030
+render()
+assert(sounds == 1 and messages[#messages] == 'Due: First')
+now = 1040
+render()
+assert(sounds == 1)
+command('/todo done 3')
+command('/todo clear completed')
+assert(#cfg.tasks == 2)
+local previous = cfg
+cfg = { tasks = {}, next_id = 1, visible = false, chat = false, sound = false }
+switch(cfg)
+command('/vanalist add Personal')
+assert(#cfg.tasks == 1 and #previous.tasks == 2)
+settings.logged_in = false
+command('/todo delete 1')
+assert(#cfg.tasks == 1)
+settings.logged_in = true
+switch(previous)
+now = 9000
+render()
+assert(sounds == 2 and previous.tasks[1].notified and messages[#messages] == 'Due: Second')
+command('/todo show')
+render({ ['##title'] = 'Hide test', enter = '##title', hovered = true })
+assert(ioState.MouseDrawCursor)
+command('/todo hide')
+render()
+assert(not ioState.MouseDrawCursor)
+command('/todo show')
+render({ ['##title'] = 'Switch test', enter = '##title', hovered = true })
+assert(ioState.MouseDrawCursor)
+switch(previous)
+assert(not ioState.MouseDrawCursor)
+render({ ['##title'] = 'Unload test', enter = '##title', hovered = true })
+assert(ioState.MouseDrawCursor)
+local function windows(lp)
+    local e = { wparam = 13, lparam = lp }
+    events.key(e)
+    return e.blocked
+end
+local count = #previous.tasks
+render() -- Leave the previous submission frame.
+assert(not windows(0))
+render({ typing = '##title', ['##title'] = 'Numpad' })
+assert(windows(0x01000000))
+assert(key(0x9C, true))
+poll(0x9C, false)
+render({ held = ImGuiKey_KeypadEnter })
+render({ held = ImGuiKey_KeypadEnter })
+assert(poll(0x9C, true) == 0 and windows(0x41000000))
+assert(windows(0xC1000000) and key(0x9C, false))
+render()
+assert(#previous.tasks == count + 1 and previous.tasks[count+1].title == 'Numpad')
+assert(not windows(0x01000000) and poll(0x9C, true) == 128)
+render({ typing = '##title', ['##title'] = 'Main' })
+assert(windows(0))
+render({ enter = '##title', held = ImGuiKey_Enter })
+render({ held = ImGuiKey_Enter })
+assert(poll(0x1C, true) == 0 and key(0x1C, true))
+assert(windows(0xC0000000) and key(0x1C, false))
+render()
+assert(#previous.tasks == count + 2)
+command('/todo inputdebug')
+assert(messages[#messages]:find('windows=3'))
+render({ ['##title'] = 'check for respawns @6m30s', enter = '##title', hovered = true })
+local respawn = previous.tasks[#previous.tasks]
+assert(respawn.title == 'check for respawns' and respawn.due == now + 390)
+assert(command('/todo add Fish @15s'))
+local fish = previous.tasks[#previous.tasks]
+assert(fish.title == 'Fish' and fish.due == now + 15)
+command('/todo add Conflict @2m --timer 5m')
+assert(previous.tasks[#previous.tasks] == fish)
+events.unload()
+assert(not ioState.MouseDrawCursor)
+assert(saves > 0)
+report('VanaList task, timer, command, HUD and character-switch tests passed.')

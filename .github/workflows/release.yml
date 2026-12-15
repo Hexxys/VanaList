@@ -1,0 +1,31 @@
+name: Release VanaList
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test with LuaJIT
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit
+          luajit tests/run.lua
+      - name: Package for Ashita
+        run: |
+          set -euo pipefail
+          mkdir -p dist/addons/vanalist
+          cp vanalist.lua commands.lua tasks.lua visibility.lua hud.lua chime.wav README.md dist/addons/vanalist/
+          cd dist
+          zip -r "VanaList-${GITHUB_REF_NAME}.zip" addons/vanalist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          fail_on_unmatched_files: true
+          generate_release_notes: true

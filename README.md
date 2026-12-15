@@ -1,0 +1,53 @@
+# VanaList
+
+A compact task list for Ashita v4 by Hexxys. Keep errands and timed reminders on screen, with a separate list and HUD layout for each character.
+
+## Install
+
+Extract the release ZIP into the folder containing Ashita-cli.exe. For a manual install, copy the five root Lua files and chime.wav into `addons/vanalist/`. No other addon is required.
+
+Load with `/addon load vanalist`. To load automatically, add that command to your startup script after `/load addons`. Sign in to a character to see the HUD. Use `/todo resetpos` to recover an off-screen list.
+
+## Using the HUD
+
+Click **Info** beside **Options** for timer shorthand, controls and slash commands.
+
+- **Add** — Click the input, type a task and press Enter. Escape cancels an active draft.
+- **Quick timer** — End a task with a space and a duration, e.g. `Check for respawns @6m30s`. The list shows only the name and a live countdown. This also works when editing a task and restarts its timer. Use one timer per task.
+- **Add a timer** — Click **+** beside the input. Enter a duration such as `45s`, `2h 15m` or `1d12h`. Chat and sound alerts default to off. Enable either for this task or change the defaults under **Options > Timers**. Click Add or press Enter.
+- **Complete and delete** — Click a task to grey it out. Clicking a completed task deletes it immediately. Right-click and choose Restore to make it active again.
+- **Edit** — Right-click a task and choose Edit / timer. A blank duration keeps the existing deadline. Enter a new duration to restart it or click Remove and save to clear it.
+- **Reorder** — Drag the **::** handle onto another row. Drag past the top or bottom to scroll. With completed tasks grouped last, reorder within each group. Disable grouping to mix active and completed tasks.
+- **Move and collapse** — Drag the VanaList title to move the HUD. The header button collapses or expands it. Locking the position leaves tasks interactive.
+- **Expansion direction** — Choose **Options > Display > Expand list**. Down keeps the top edge fixed (default). Up keeps the bottom edge fixed until the header reaches the top of the screen. Switching direction preserves task order.
+- **Customize** — Click Options or type `/todo`. Adjust the width, visible rows, font scale, padding, opacity, colors and warning threshold. Choose when to hide the HUD and set default alerts for new timers.
+
+Timers use the computer clock and accept whole days, hours, minutes and seconds, up to 365 days. Upcoming deadlines turn amber during the warning period, then red when due. Expiration leaves the task open. Each timer alerts once, even with the list hidden or collapsed. Completed tasks suppress alerts. Restoring an overdue task can trigger its pending alert. Logging out does not pause time. Overdue alerts are delivered the next time you play that character.
+
+## Commands
+
+Use `/todo`, `/vl` or `/vanalist`. Task IDs from `/todo list` stay the same when you reorder rows.
+
+| Command | Action |
+| --- | --- |
+| `/todo add Buy silent oils` | Add a task |
+| `/todo add Check for respawns @6m30s` | Start a 6 minute 30 second timer |
+| `/todo add Check gardening --timer 2h30m` | Add a task with default alerts |
+| `/todo list` | Print task IDs, status and countdowns |
+| `/todo done 3` | Mark task 3 complete |
+| `/todo restore 3` | Reopen task 3 |
+| `/todo delete 3` | Delete task 3 |
+| `/todo clear completed` | Permanently delete all completed tasks |
+| `/todo show`, `/todo hide` | Show or hide the HUD |
+| `/todo collapse`, `/todo expand` | Switch between header and list |
+| `/todo lock`, `/todo unlock` | Lock or unlock the HUD position |
+| `/todo resetpos` | Move the HUD back near the upper left |
+| `/todo settings`, `/todo help` | Toggle settings or print command help |
+
+## Storage and releases
+
+Ashita saves tasks and preferences under `config/addons/vanalist/<character>_<server-id>/settings.lua`. Back up that folder before replacing character data. The addon folder contains no saved tasks.
+
+Run `luajit tests/run.lua` from the project root for offline regression tests. The tests simulate Ashita events and ImGui interactions. In-game checks should include keyboard focus while typing, drag and scroll behavior, zoning, character changes, and the sound and chat reminders.
+
+Pushing a tag such as `v1.0.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.

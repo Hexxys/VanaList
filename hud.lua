@@ -1,0 +1,501 @@
+local im = require('imgui')
+local bit = require('bit')
+local tasks = require('tasks')
+local hud = {}
+
+function hud.new(characterId)
+    return {
+        windowsHeld = {}, dataHeld = {}, stateHeld = {},
+        trace = { windows = 0, buffer = 0, poll = 0, submit = 0 },
+        draftId = 'draft_' .. tostring(characterId) .. '_', options = { false }, info = { false }, open = { true }, title = { '' }, timer = { '' }, revision = 0 }
+end
+
+local function reset(ui)
+    ui.edit, ui.error, ui.more, ui.focus, ui.typing = nil, nil, false, false, false
+    ui.title, ui.timer = { '' }, { '' }
+    ui.chat, ui.sound, ui.removeTimer = nil, nil, false
+    -- A new widget ID also discards ImGui's internal edit buffer.
+    ui.revision = ui.revision + 1
+end
+
+local function edit(ui, task)
+    reset(ui)
+    ui.edit, ui.more, ui.focus = task.id, true, true
+    ui.title[1] = task.title
+    ui.chat, ui.sound = { task.chat }, { task.sound }
+end
+
+local function submit(ui, cfg, save, now)
+    local seconds
+    if ui.timer[1]:find('%S') then
+        seconds = tasks.duration(ui.timer[1])
+        if not seconds then
+            ui.error = 'Use 1s to 365d, e.g. 1h30m.'
+            return
+        end
+    elseif ui.removeTimer then
+        seconds = 0
+    end
+    local task, err = tasks.put(cfg, ui.edit, ui.title[1], seconds, ui.chat[1], ui.sound[1], now)
+    if not task then
+        ui.error, ui.focus = err, true
+        return
+    end
+    ui.reveal = task.id
+    reset(ui)
+    save()
+end
+
+local function hint(text)
+    if im.IsItemHovered() then im.SetTooltip(text) end
+end
+
+local function input(ui, cfg, save, now)
+    local wasTyping = ui.typing
+    ui.typing = false
+    if ui.edit and not tasks.find(cfg, ui.edit) then reset(ui) end
+    if not ui.chat then ui.chat, ui.sound = { cfg.chat }, { cfg.sound } end
+    if not ui.more then ui.chat[1], ui.sound[1] = cfg.chat, cfg.sound end
+    im.PushID(ui.draftId .. ui.revision)
+    if ui.focus then im.SetKeyboardFocusHere(0); ui.focus = false end
+    local h = im.GetFrameHeight()
+    im.SetNextItemWidth(-h - 6)
+    local enter = im.InputTextWithHint('##title', ui.edit and 'Edit task' or 'Add a task...', ui.title, 241,
+        ImGuiInputTextFlags_EnterReturnsTrue)
+    ui.enterSubmitted = enter
+    ui.typing = im.IsItemActive()
+    im.SameLine(0, 6)
+    local cancel = false
+    if im.Button(ui.more and 'x##close' or '+##timer', { h, h }) then
+        if ui.more then cancel = true else ui.more = true end
+    end
+    hint(ui.more and 'Cancel' or 'Timer and notification options')
+    if ui.more then
+        local current = ui.edit and tasks.find(cfg, ui.edit)
+        if current and current.due > 0 then
+            if ui.removeTimer then
+                if im.SmallButton('Keep existing timer') then ui.removeTimer = false end
+            else
+                im.TextUnformatted('Due ' .. os.date('%b %d %H:%M', current.due))
+                im.SameLine()
+                if im.SmallButton('Remove') then ui.removeTimer = true; ui.timer[1] = '' end
+            end
+        end
+        im.SetNextItemWidth(-1)
+        local placeholder = 'Optional timer, e.g. 2h 15m'
+        if current and current.due > 0 and not ui.removeTimer then placeholder = 'Keep timer or enter new duration' end
+        if im.InputTextWithHint('##duration', placeholder, ui.timer, 40, ImGuiInputTextFlags_EnterReturnsTrue) then
+            enter, ui.enterSubmitted = true, true
+        end
+        ui.typing = ui.typing or im.IsItemActive()
+        im.Checkbox('Chat', ui.chat)
+        im.SameLine()
+        im.Checkbox('Sound', ui.sound)
+        local width = im.GetContentRegionAvail()
+        if im.Button(ui.edit and 'Save' or 'Add', { (width - 6) / 2, h }) then enter = true end
+        im.SameLine(0, 6)
+        if im.Button('Cancel', { -1, h }) then cancel = true end
+    end
+    im.PopID()
+    -- Blocking VK_RETURN can prevent ImGui's own EnterReturnsTrue. Coalesce
+    -- both signals here so a single press submits at most one draft.
+    if ui.pendingEnter then
+        ui.pendingEnter = nil
+        enter, ui.enterSubmitted = true, true
+    end
+    if ui.enterSubmitted then ui.trace.submit = ui.trace.submit + 1 end
+    if cancel or ((wasTyping or ui.typing) and im.IsKeyPressed(ImGuiKey_Escape, false)) then
+        reset(ui)
+    elseif enter then
+        submit(ui, cfg, save, now)
+    end
+    ui.captureEnter = (ui.enterSubmitted or ui.captureEnter)
+        and (im.IsKeyDown(ImGuiKey_Enter) or im.IsKeyDown(ImGuiKey_KeypadEnter))
+    if ui.typing or ui.enterSubmitted or ui.captureEnter then
+        im.SetNextFrameWantCaptureKeyboard(true)
+    end
+    if ui.error then im.TextColored(cfg.colors.due, ui.error) end
+end
+
+local function context(ui, cfg, task, save)
+    -- The popup is outside the HUD's child-window hover tree.
+    if im.IsItemClicked(1) then ui.contextOpen = true end
+    if not im.BeginPopupContextItem('actions') then return end
+    ui.contextOpen = true
+    if im.MenuItem('Edit / timer') then edit(ui, task) end
+    if im.MenuItem(task.done and 'Restore' or 'Complete') then
+        task.done = not task.done
+        save()
+    end
+    im.Separator()
+    if im.MenuItem('Delete') then
+        tasks.remove(cfg, task.id)
+        save()
+    end
+    im.EndPopup()
+end
+
+local function countdown(ui, task, cfg, now)
+    if task.done or task.due == 0 then return end
+    local left = task.due - now
+    local color = cfg.colors.text
+    if left <= 0 then color = cfg.colors.due
+    elseif left <= cfg.warning then color = cfg.colors.warning end
+    if not ui.times[task.id] then ui.times[task.id] = tasks.remaining(left) end
+    return ui.times[task.id], color
+end
+
+-- Overlay unformatted user text on a stable button ID. Titles containing
+-- percent signs or ImGui's ## marker remain literal and never become IDs.
+local function row(ui, cfg, task, save, now, height, hovered)
+    local colors = cfg.colors
+    im.PushID('task' .. task.id)
+    im.PushStyleColor(ImGuiCol_Text, colors.muted)
+    im.Button('::', { height, height })
+    im.PopStyleColor()
+    if im.IsItemActive() and im.IsMouseDragging(0) then ui.drag = task.id end
+    if not ui.drag then hint('Drag to reorder') end
+    im.SameLine(0, 4)
+    local x, y = im.GetCursorScreenPos()
+    local w = im.GetContentRegionAvail()
+    local dragging = ui.drag and hovered and tasks.find(cfg, ui.drag)
+    local target = dragging and (not cfg.group_done or dragging.done == task.done)
+    if target then im.PushStyleColor(ImGuiCol_Button, { 0.16, 0.37, 0.38, 0.9 }) end
+    local clicked = im.Button('##task', { w, height })
+    if target then im.PopStyleColor() end
+    local over = im.IsItemHovered()
+    if ui.reveal == task.id then im.SetScrollHereY(0.5); ui.reveal = nil end
+    context(ui, cfg, task, save)
+    if clicked and not ui.drag then
+        if task.done then tasks.remove(cfg, task.id) else task.done = true end
+        save()
+    end
+    local timer, color = countdown(ui, task, cfg, now)
+    local timerWidth = timer and (im.CalcTextSize(timer) + 10) or 0
+    local top = y + (height - im.GetTextLineHeight()) / 2
+    local marker = task.done and '[x]' or '[ ]'
+    local labelX = x + 6 + im.CalcTextSize(marker .. ' ')
+    im.SetCursorScreenPos({ x + 6, top })
+    im.TextColored(task.done and colors.muted or colors.accent, marker)
+    im.SetCursorScreenPos({ labelX, top })
+    im.PushClipRect({ labelX, y }, { x + w - timerWidth - 5, y + height }, true)
+    im.PushStyleColor(ImGuiCol_Text, task.done and colors.muted or colors.text)
+    im.TextUnformatted(task.title)
+    im.PopStyleColor()
+    im.PopClipRect()
+    if timer then
+        im.SetCursorScreenPos({ x + w - timerWidth, top })
+        im.TextColored(color, timer)
+    end
+    -- Finish with a real layout item so ImGui advances by exactly one row.
+    im.SetCursorScreenPos({ x, y })
+    im.Dummy({ w, height })
+    if over and not ui.drag and im.BeginTooltip() then
+        im.PushTextWrapPos(im.GetFontSize() * 24)
+        im.TextUnformatted(task.title)
+        im.PopTextWrapPos()
+        im.TextColored(colors.muted, task.done and 'Click to delete  /  Right-click to restore' or 'Click to complete  /  Right-click to edit')
+        im.EndTooltip()
+    end
+    im.PopID()
+    return target
+end
+
+local function list(ui, cfg, save, now)
+    local h = im.GetFrameHeight()
+    local count = math.max(1, math.min(cfg.rows, #ui.rows))
+    local width = im.GetContentRegionAvail()
+    if im.BeginChild('##rows', { width, count * (h + 4) - 4 }, 0) then
+        local rows = ui.rows
+        local mx, my = im.GetMousePos()
+        local x, y = im.GetCursorScreenPos()
+        local top = y + im.GetScrollY()
+        local bottom = top + count * (h + 4) - 4
+        local target
+        if #rows == 0 then
+            im.AlignTextToFramePadding()
+            im.TextColored(cfg.colors.muted, 'No tasks yet. Type one below.')
+        end
+        for i, task in ipairs(rows) do
+            local ry = y + (i - 1) * (h + 4)
+            local hovered = mx >= x and mx < x + width and my >= ry and my < ry + h + 4
+            if row(ui, cfg, task, save, now, h, hovered) then target = task.id end
+        end
+        if ui.drag and im.IsMouseDown(0) then
+            if my < top then im.SetScrollY(math.max(0, im.GetScrollY() - 4))
+            elseif my > bottom then im.SetScrollY(math.min(im.GetScrollMaxY(), im.GetScrollY() + 4)) end
+        elseif ui.drag then
+            if my >= top and my <= bottom and target and tasks.move(cfg, ui.drag, target) then save() end
+            ui.drag = nil
+        end
+    end
+    im.EndChild()
+end
+
+-- The game can hide its hardware pointer after keyboard input while ImGui
+-- owns the hovered area. Borrow the software cursor only for this hover.
+function hud.releaseCursor(ui)
+    if ui.ownsCursor then
+        im.GetIO().MouseDrawCursor = false
+        ui.ownsCursor = nil
+    end
+end
+
+local function updateCursor(ui)
+    local request = ui.enterSubmitted or ui.contextOpen
+    if not (request or ui.ownsCursor) then return end
+    if not ui.contextOpen and not im.IsWindowHovered(ImGuiHoveredFlags_ChildWindows) then
+        hud.releaseCursor(ui)
+    elseif request and not im.GetIO().MouseDrawCursor then
+        im.GetIO().MouseDrawCursor = true
+        ui.ownsCursor = true
+    end
+end
+
+function hud.release(ui, save)
+    hud.releaseCursor(ui)
+    if ui.moving then ui.moving = nil; save() end
+    ui.drag, ui.typing = nil, false
+    ui.pendingEnter, ui.captureEnter = nil, false
+end
+
+local function header(ui, cfg, save)
+    local h = im.GetFrameHeight()
+    local width = im.GetContentRegionAvail()
+    local optionsWidth = im.CalcTextSize('Options') + 12
+    local infoWidth = im.CalcTextSize('Info') + 12
+    local handleWidth = math.max(1, width - optionsWidth - infoWidth - h - 18)
+    local label = ('VanaList    %d open'):format(ui.active)
+    if im.CalcTextSize(label) + 10 > handleWidth then label = 'VanaList' end
+    im.PushStyleColor(ImGuiCol_Text, cfg.colors.accent)
+    im.PushStyleColor(ImGuiCol_Button, { 0, 0, 0, 0 })
+    im.PushStyleVar(ImGuiStyleVar_ButtonTextAlign, { 0, 0.5 })
+    im.Button(label .. '###handle', { handleWidth, h })
+    im.PopStyleVar()
+    im.PopStyleColor(2)
+    if not cfg.locked and im.IsItemActive() then
+        local mx, my = im.GetMousePos()
+        local offset = cfg.grow_up and ui.height or 0
+        if not ui.moving then ui.moving = { x = mx - cfg.x, y = my - ui.top } end
+        cfg.x = math.max(0, math.floor(mx - ui.moving.x))
+        cfg.y = math.max(0, math.floor(my - ui.moving.y)) + offset
+    elseif ui.moving then
+        ui.moving = nil
+        save()
+    end
+    im.SameLine(0, 6)
+    if im.Button('Options', { optionsWidth, h }) then ui.options[1] = not ui.options[1] end
+    im.SameLine(0, 6)
+    if im.Button('Info', { infoWidth, h }) then ui.info[1] = not ui.info[1] end
+    im.SameLine(0, 6)
+    if im.Button(cfg.collapsed and '+##expand' or '-##collapse', { h, h }) then
+        cfg.collapsed = not cfg.collapsed
+        save()
+    end
+end
+
+-- Each page is a tab of heading / description pairs.
+local infoPages = {
+    { 'Timers',
+        { 'Check for respawns @6m30s',
+          'End a task with a space and @ followed by a duration. Press Enter to start the countdown. The timer is removed from the task name.' },
+        { 'Duration shortcuts',
+          'd = days    h = hours    m = minutes    s = seconds\n@45s     @15m     @2h30m     @1d12h\nUse whole numbers from 1 second to 365 days. Keep the shorthand together without spaces.' },
+        { 'Change a timer',
+          'Right-click a task and choose Edit / timer. Adding a new @duration restarts the timer. Leave the timer blank to keep it, or click Remove and save. Use only one timer per task.' },
+        { 'Reminders',
+          'Click + to choose chat or sound for a task. Both default to off under Options > Timers. Timers keep running while logged out.' },
+    },
+    { 'Controls',
+        { 'Add or cancel', 'Press Enter to save or Escape to cancel. Click + for timer and alert options.' },
+        { 'Complete or delete', 'Click once to complete. Clicking a completed task deletes it. Right-click to restore, edit or delete.' },
+        { 'Reorder', 'Drag the :: handle. With completed tasks last, move tasks within their group.' },
+        { 'Position', 'Drag the title to move the list. Use Options > Display to lock it or change the expansion direction. The header button collapses or expands the list.' },
+    },
+    { 'Commands',
+        { 'Use /todo, /vl or /vanalist', 'Type the command alone to toggle settings. Use /todo help for a short reference in chat.' },
+        { 'Add tasks', '/todo add Buy supplies\n/todo add Check for respawns @6m30s\n/todo add Check gardening --timer 2h 15m' },
+        { 'Manage tasks', 'Use /todo list to find task IDs. Replace 3 below with the ID you want.\n/todo done 3\n/todo restore 3\n/todo delete 3\n/todo clear completed' },
+        { 'Manage the HUD', '/todo show     /todo hide\n/todo collapse     /todo expand\n/todo lock     /todo unlock\n/todo resetpos     /todo settings' },
+    },
+}
+
+local function infoWindow(ui)
+    if not ui.info[1] then return end
+    im.SetNextWindowSize({ 410, 360 }, ImGuiCond_FirstUseEver)
+    if im.Begin('VanaList  /  Info###vanalist_info', ui.info, ImGuiWindowFlags_NoSavedSettings) then
+        if im.BeginTabBar('##vl_info_tabs') then
+            for _, page in ipairs(infoPages) do
+                if im.BeginTabItem(page[1]) then
+                    im.PushTextWrapPos(0)
+                    for i = 2, #page do
+                        if i > 2 then im.Separator() end
+                        im.TextColored({ 0.45, 0.89, 0.79, 1 }, page[i][1])
+                        im.TextUnformatted(page[i][2])
+                    end
+                    im.PopTextWrapPos()
+                    im.EndTabItem()
+                end
+            end
+            im.EndTabBar()
+        end
+    end
+    im.End()
+end
+
+local flags = bit.bor(ImGuiWindowFlags_NoDecoration, ImGuiWindowFlags_NoMove,
+    ImGuiWindowFlags_NoSavedSettings, ImGuiWindowFlags_NoFocusOnAppearing,
+    ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoNav)
+local function refresh(ui, cfg)
+    if not ui.rows then ui.rows, ui.active = tasks.view(cfg) end
+end
+
+function hud.render(ui, cfg, save, now)
+    ui.contextOpen = false
+    if ui.second ~= now or not ui.rows then ui.second, ui.times = now, {} end
+    local c = cfg.colors
+    local bg, tint = c.background, c.accent
+    im.PushStyleColor(ImGuiCol_WindowBg, { bg[1], bg[2], bg[3], cfg.opacity })
+    im.PushStyleColor(ImGuiCol_Text, c.text)
+    im.PushStyleColor(ImGuiCol_TextDisabled, c.muted)
+    im.PushStyleColor(ImGuiCol_Button, { tint[1], tint[2], tint[3], 0.08 })
+    im.PushStyleColor(ImGuiCol_ButtonHovered, { tint[1], tint[2], tint[3], 0.20 })
+    im.PushStyleColor(ImGuiCol_ButtonActive, { tint[1], tint[2], tint[3], 0.30 })
+    im.PushStyleColor(ImGuiCol_Separator, { tint[1], tint[2], tint[3], 0.22 })
+    im.PushStyleColor(ImGuiCol_FrameBg, { 0, 0, 0, 0.30 })
+    im.PushStyleColor(ImGuiCol_CheckMark, tint)
+    im.PushStyleVar(ImGuiStyleVar_WindowPadding, { cfg.padding, cfg.padding })
+    im.PushStyleVar(ImGuiStyleVar_WindowRounding, 8)
+    im.PushStyleVar(ImGuiStyleVar_FrameRounding, 4)
+    im.PushStyleVar(ImGuiStyleVar_ItemSpacing, { 6, 4 })
+    im.PushStyleVar(ImGuiStyleVar_FramePadding, { 5, 5 })
+    -- Save the fixed edge, letting ImGui apply the current auto-sized height.
+    im.SetNextWindowPos({ cfg.x, cfg.y }, ImGuiCond_Always, { 0, cfg.grow_up and 1 or 0 })
+    im.SetNextWindowSize({ cfg.width * cfg.scale, 0 }, ImGuiCond_Always)
+    if im.Begin('VanaList##hud', ui.open, flags) then
+        ui.height = im.GetWindowHeight()
+        local _, top = im.GetWindowPos()
+        if top < 0 then
+            -- Keep the drag handle accessible when the list outgrows the space above it.
+            im.SetWindowPos({ cfg.x, 0 }, ImGuiCond_Always)
+            top = 0
+        end
+        ui.top = top
+        local scaled = cfg.scale ~= 1
+        if scaled then im.PushFont(im.GetFont(), im.GetFontSize() * cfg.scale) end
+        refresh(ui, cfg)
+        header(ui, cfg, save)
+        if cfg.collapsed then
+            ui.drag, ui.typing = nil, false
+            ui.pendingEnter, ui.captureEnter = nil, false
+        else
+            refresh(ui, cfg)
+            im.Separator()
+            list(ui, cfg, save, now)
+            im.Separator()
+            input(ui, cfg, save, now)
+        end
+        if scaled then im.PopFont() end
+        updateCursor(ui)
+    else
+        hud.releaseCursor(ui)
+    end
+    im.End()
+    im.PopStyleVar(5)
+    im.PopStyleColor(9)
+    infoWindow(ui)
+end
+
+local function check(cfg, key, label, save)
+    local value = { cfg[key] }
+    if im.Checkbox(label, value) then
+        cfg[key] = value[1]
+        save()
+    end
+end
+
+local function slider(ui, cfg, key, label, low, high, format, fractional)
+    local value = { cfg[key] }
+    local control = fractional and im.SliderFloat or im.SliderInt
+    im.SetNextItemWidth(175)
+    if control(label, value, low, high, format, ImGuiSliderFlags_AlwaysClamp) then
+        cfg[key] = value[1]
+        ui.modified = true
+    end
+end
+
+local palette = {
+    { 'background', 'Background' }, { 'text', 'Tasks' }, { 'accent', 'Accent' },
+    { 'muted', 'Completed' }, { 'warning', 'Warning' }, { 'due', 'Overdue' },
+}
+
+function hud.settings(ui, cfg, save)
+    if not ui.options[1] then return end
+    im.SetNextWindowSizeConstraints({ 340, 0 }, { 540, 620 })
+    if im.Begin('VanaList  /  Settings###vanalist_settings', ui.options, ImGuiWindowFlags_AlwaysAutoResize) then
+        if im.BeginTabBar('##vl_tabs') then
+            if im.BeginTabItem('Display') then
+                check(cfg, 'visible', 'Show list', save)
+                check(cfg, 'locked', 'Lock position', save)
+                check(cfg, 'group_done', 'Completed tasks last', save)
+                im.SetNextItemWidth(175)
+                if im.BeginCombo('Expand list', cfg.grow_up and 'Up' or 'Down') then
+                    for _, direction in ipairs({ 'Down', 'Up' }) do
+                        local up = direction == 'Up'
+                        if im.Selectable(direction, up == cfg.grow_up) and up ~= cfg.grow_up then
+                            -- Change anchors without moving the visible list.
+                            local height = ui.height or 0
+                            local top = cfg.grow_up and math.max(0, cfg.y - height) or cfg.y
+                            cfg.y = top + (up and height or 0)
+                            cfg.grow_up = up
+                            save()
+                        end
+                    end
+                    im.EndCombo()
+                end
+                if im.Button('Reset position') then
+                    cfg.x, cfg.y = 30, 160 + (cfg.grow_up and ui.height or 0)
+                    save()
+                end
+                im.Separator()
+                slider(ui, cfg, 'rows', 'Visible rows', 1, 20, '%d')
+                slider(ui, cfg, 'width', 'Width', 300, 620, '%d')
+                slider(ui, cfg, 'scale', 'Font scale', 0.85, 1.75, '%.2fx', true)
+                slider(ui, cfg, 'padding', 'Padding', 4, 22, '%d')
+                slider(ui, cfg, 'opacity', 'Opacity', 0.15, 1, '%.2f', true)
+                im.EndTabItem()
+            end
+            if im.BeginTabItem('Colors') then
+                for _, item in ipairs(palette) do
+                    if im.ColorEdit4(item[2], cfg.colors[item[1]], ImGuiColorEditFlags_NoAlpha) then
+                        ui.modified = true
+                    end
+                end
+                im.EndTabItem()
+            end
+            if im.BeginTabItem('Timers') then
+                im.TextUnformatted('Defaults for new timers')
+                check(cfg, 'chat', 'Notify in chat', save)
+                check(cfg, 'sound', 'Play chime', save)
+                slider(ui, cfg, 'warning', 'Warning', 0, 3600, '%d seconds')
+                if im.Button('Preview chime') then ashita.misc.play_sound(addon.path .. '\\chime.wav') end
+                im.EndTabItem()
+            end
+            if im.BeginTabItem('Hide rules') then
+                check(cfg, 'hide_while_zoning', 'While zoning', save)
+                check(cfg, 'hide_while_cutscene', 'During cutscenes', save)
+                check(cfg, 'hide_while_map', 'While viewing the map', save)
+                check(cfg, 'hide_while_chat', 'While chat is expanded', save)
+                im.EndTabItem()
+            end
+            im.EndTabBar()
+        end
+    end
+    im.End()
+    if ui.modified and (not im.IsAnyItemActive() or not ui.options[1]) then
+        ui.modified = false
+        save()
+    end
+end
+
+return hud
