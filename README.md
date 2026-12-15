@@ -1,6 +1,6 @@
 # VanaList
 
-A compact task list for Ashita v4 by Hexxys. Keep errands and timed reminders on screen, with a separate list and HUD layout for each character.
+A compact task list for Ashita v4. Keep errands and timed reminders on screen, with a separate list and HUD layout for each character.
 
 ## Install
 
