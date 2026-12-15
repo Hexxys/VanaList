@@ -96,19 +96,25 @@ function draw:AddLine(a, b, color, thickness)
 end
 function draw:PushClipRect(a, b, intersect)
     assert(intersect and b[2] - a[2] == 20)
-    frame.sweep = b[1] - a[1]
+    frame.clip = { a[1], b[1] }
     push()
 end
 function draw:PopClipRect() pop() end
 function draw:AddRectFilled(a, b, color, radius)
     assert(b[2] - a[2] == 20 and radius == 4)
-    if frame.sweep then
-        assert(color[1] < frame.baseColor)
+    frame.bar = b[1] - a[1]
+    if color == cfg.colors.elapsed then
+        assert(frame.clip[1] == a[1])
+        frame.sweep = frame.clip[2] - a[1]
     else
-        frame.baseColor = color[1]
-        frame.bar = b[1] - a[1]
+        assert(color == cfg.colors.remaining and frame.clip[2] == b[1])
+        frame.remaining = b[1] - frame.clip[1]
     end
 end
+ImGuiColorEditFlags_AlphaBar, ImGuiColorEditFlags_NoAlpha = 65536, 2
+ImGuiColorEditFlags_NoPicker, ImGuiColorEditFlags_NoSmallPreview = 4, 16
+ImGuiColorEditFlags_NoSidePreview, ImGuiColorEditFlags_NoLabel = 256, 128
+local picker
 local font = { IsGlyphInFont = function(_, code) return code == 0x2713 and frame.glyph end }
 local im = {
     GetWindowDrawList = function() return draw end,
@@ -146,6 +152,20 @@ local im = {
     end, SliderFloat = noop, SliderInt = function(label, value)
         if frame.delay and label == 'Clear after' then value[1] = frame.delay; return true end
     end, ColorEdit4 = noop,
+    BeginGroup = push, EndGroup = pop,
+    OpenPopup = function() picker = id end,
+    BeginPopup = function() return picker == id end,
+    ColorButton = function(label, color)
+        if label == '##preview' then return frame.openColor == id end
+        frame[label] = color
+        return frame.swatch == label
+    end,
+    ColorPicker4 = function(_, color)
+        if frame.paint then
+            for i = 1, 4 do color[i] = frame.paint[i] end
+            return true
+        end
+    end,
     IsItemClicked = function(button) return button == 1 and frame.right and id == frame.id end,
     IsItemHovered = noop, IsAnyItemActive = noop, IsMouseDown = function() return frame.drag end,
     IsMouseDragging = function() return frame.drag end,
@@ -276,6 +296,26 @@ assert(not table.concat(infoText, ' '):find('@6m30s'))
 assert(not command('/other') and command('/vl settings'))
 render()
 assert(not cfg.grow_up and top == 160)
+local function matches(a, b)
+    for i = 1, 4 do if a[i] ~= b[i] then return false end end
+    return true
+end
+local painted = { 0.25, 0.35, 0.45, 0.55 }
+local defaults = require('hud').defaultColors()
+local accent = cfg.colors.accent
+for _, key in ipairs({ 'task_bg', 'remaining', 'elapsed', 'divider', 'text' }) do
+    painted[4] = key == 'text' and 1 or 0.55
+    render({ openColor = key, paint = painted })
+    assert(matches(frame.Current, painted) and matches(frame.Original, defaults[key]))
+    picker = nil
+    render({ openColor = key, swatch = 'Default' })
+    assert(matches(cfg.colors[key], defaults[key]) and matches(frame.Original, painted))
+    render({ swatch = 'Original' })
+    assert(matches(cfg.colors[key], painted) and matches(frame.Default, defaults[key]))
+    render({ swatch = 'Default' })
+    assert(matches(cfg.colors[key], defaults[key]) and cfg.colors.accent == accent)
+    picker = nil
+end
 render({ direction = 'Up' })
 assert(cfg.grow_up and cfg.y == 260)
 render()
@@ -395,10 +435,10 @@ render({ menu = 'Complete', id = key })
 assert(fish.clear_at == now + 30)
 now = now + 7.5
 render({ width = 400 })
-assert(frame.bar == 400 and frame.sweep == 100)
+assert(frame.bar == 400 and frame.sweep == 100 and frame.remaining == 300)
 now = now + 7.5
 render()
-assert(frame.bar == 300 and frame.sweep == 150)
+assert(frame.bar == 300 and frame.sweep == 150 and frame.remaining == 150)
 now = now + 15
 render({ menu = 'open', id = key })
 assert(frame.sweep == frame.bar and frame.bar == 300)

@@ -150,22 +150,24 @@ local function countdown(ui, task, cfg, now)
 end
 
 local green = { 0.43, 0.86, 0.55, 1 }
-local countdownBase = { 0.58, 0.60, 0.63, 0.32 }
-local elapsedTint = { 0.035, 0.045, 0.06, 0.85 }
 local rowRadius = 4
-local divider = { 0.72, 0.79, 0.86, 0.58 }
 local tick = '\226\156\147' -- U+2713
 
-local function completion(task, now, x, y, w, height)
+local function completion(task, now, x, y, w, height, colors)
     local draw = im.GetWindowDrawList()
     if task.clear_at then
-        local elapsed = math.min(1, 1 - (task.clear_at - now) / task.clear_span)
+        local elapsed = math.max(0, math.min(1, 1 - (task.clear_at - now) / task.clear_span))
         local first, last = { x, y }, { x + w, y + height }
-        draw:AddRectFilled(first, last, im.GetColorU32(countdownBase), rowRadius)
+        local edge = x + w * elapsed
+        -- Separate clips keep the two translucent colors from tinting each other.
+        if elapsed < 1 then
+            draw:PushClipRect({ edge, y }, last, true)
+            draw:AddRectFilled(first, last, im.GetColorU32(colors.remaining), rowRadius)
+            draw:PopClipRect()
+        end
         if elapsed > 0 then
-            -- Clip the full rounded row so the moving edge stays straight.
-            draw:PushClipRect(first, { x + w * elapsed, y + height }, true)
-            draw:AddRectFilled(first, last, im.GetColorU32(elapsedTint), rowRadius)
+            draw:PushClipRect(first, { edge, y + height }, true)
+            draw:AddRectFilled(first, last, im.GetColorU32(colors.elapsed), rowRadius)
             draw:PopClipRect()
         end
     end
@@ -214,7 +216,7 @@ local function row(ui, cfg, task, save, now, height, hovered)
     local top = y + (height - im.GetTextLineHeight()) / 2
     local labelX = x + 6 + im.CalcTextSize('[ ] ')
     if task.done then
-        completion(task, ui.now, x, y, w, height)
+        completion(task, ui.now, x, y, w, height, colors)
     else
         im.SetCursorScreenPos({ x + 6, top })
         im.TextColored(colors.accent, '[ ]')
@@ -258,14 +260,19 @@ local function list(ui, cfg, save, now)
             im.AlignTextToFramePadding()
             im.TextColored(cfg.colors.muted, 'No tasks yet. Type one below.')
         end
+        local bg = cfg.colors.task_bg
+        im.PushStyleColor(ImGuiCol_Button, bg)
+        im.PushStyleColor(ImGuiCol_ButtonHovered, { bg[1], bg[2], bg[3], math.min(1, bg[4] + 0.12) })
+        im.PushStyleColor(ImGuiCol_ButtonActive, { bg[1], bg[2], bg[3], math.min(1, bg[4] + 0.22) })
         for i, task in ipairs(rows) do
             local ry = y + (i - 1) * (h + 4)
             if cfg.group_done and ui.active > 0 and i == ui.active + 1 then
-                im.GetWindowDrawList():AddLine({ x, ry - 2 }, { x + width, ry - 2 }, im.GetColorU32(divider), 2)
+                im.GetWindowDrawList():AddLine({ x, ry - 2 }, { x + width, ry - 2 }, im.GetColorU32(cfg.colors.divider), 2)
             end
             local hovered = mx >= x and mx < x + width and my >= ry and my < ry + h + 4
             if row(ui, cfg, task, save, now, h, hovered) then target = task.id end
         end
+        im.PopStyleColor(3)
         if ui.drag and im.IsMouseDown(0) then
             if my < top then im.SetScrollY(math.max(0, im.GetScrollY() - 4))
             elseif my > bottom then im.SetScrollY(math.min(im.GetScrollMaxY(), im.GetScrollY() + 4)) end
@@ -470,10 +477,69 @@ local function slider(ui, cfg, key, label, low, high, format, fractional)
     end
 end
 
+-- Keep the factory values outside the mutable per-character settings.
 local palette = {
-    { 'background', 'Background' }, { 'text', 'Tasks' }, { 'accent', 'Accent' },
-    { 'muted', 'Completed' }, { 'warning', 'Warning' }, { 'due', 'Overdue' },
+    { 'background', 'Background', { 0.045, 0.067, 0.105, 1 } },
+    { 'text', 'Tasks', { 0.92, 0.95, 0.99, 1 } },
+    { 'accent', 'Accent', { 0.45, 0.89, 0.79, 1 } },
+    { 'muted', 'Completed', { 0.56, 0.62, 0.70, 1 } },
+    { 'warning', 'Warning', { 1, 0.79, 0.37, 1 } },
+    { 'due', 'Overdue', { 1, 0.43, 0.42, 1 } },
+    { 'task_bg', 'Task background', { 0.45, 0.89, 0.79, 0.08 }, true },
+    { 'remaining', 'Time remaining', { 0.58, 0.60, 0.63, 0.32 }, true },
+    { 'elapsed', 'Time elapsed', { 0.064, 0.075, 0.09, 0.898 }, true },
+    { 'divider', 'Divider', { 0.72, 0.79, 0.86, 0.58 }, true },
 }
+
+local function copyColor(c)
+    return T{ c[1], c[2], c[3], c[4] }
+end
+
+function hud.defaultColors()
+    local colors = T{}
+    for _, entry in ipairs(palette) do colors[entry[1]] = copyColor(entry[3]) end
+    return colors
+end
+
+local function swatch(label, color, flags)
+    im.BeginGroup()
+    im.TextUnformatted(label)
+    local clicked = im.ColorButton(label, color, flags, { 88, 28 })
+    im.EndGroup()
+    return clicked
+end
+
+local function editColor(ui, colors, entry)
+    local key, label, default, alpha = unpack(entry)
+    local flags = alpha and ImGuiColorEditFlags_AlphaBar or ImGuiColorEditFlags_NoAlpha
+    -- Ashita may share newly merged settings with its defaults. Replace on edit.
+    local value = copyColor(colors[key])
+    im.PushID(key)
+    if im.ColorButton('##preview', value, flags) then
+        ui.original = copyColor(value)
+        im.OpenPopup('picker')
+    end
+    im.SameLine()
+    im.SetNextItemWidth(175)
+    local changed = im.ColorEdit4(label, value, bit.bor(flags, ImGuiColorEditFlags_NoPicker,
+        ImGuiColorEditFlags_NoSmallPreview))
+    if im.BeginPopup('picker') then
+        im.TextUnformatted(label)
+        im.SetNextItemWidth(280)
+        if im.ColorPicker4('##picker', value, bit.bor(flags, ImGuiColorEditFlags_NoSidePreview,
+            ImGuiColorEditFlags_NoLabel, ImGuiColorEditFlags_NoSmallPreview)) then
+            changed = true
+        end
+        swatch('Current', value, flags)
+        im.SameLine()
+        if swatch('Original', ui.original, flags) then value, changed = copyColor(ui.original), true end
+        im.SameLine()
+        if swatch('Default', default, flags) then value, changed = copyColor(default), true end
+        im.EndPopup()
+    end
+    if changed then colors[key], ui.modified = value, true end
+    im.PopID()
+end
 
 function hud.settings(ui, cfg, save)
     if not ui.options[1] then return end
@@ -521,11 +587,7 @@ function hud.settings(ui, cfg, save)
                 im.EndTabItem()
             end
             if im.BeginTabItem('Colors') then
-                for _, item in ipairs(palette) do
-                    if im.ColorEdit4(item[2], cfg.colors[item[1]], ImGuiColorEditFlags_NoAlpha) then
-                        ui.modified = true
-                    end
-                end
+                for _, entry in ipairs(palette) do editColor(ui, cfg.colors, entry) end
                 im.EndTabItem()
             end
             if im.BeginTabItem('Timers') then

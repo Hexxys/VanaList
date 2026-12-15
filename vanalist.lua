@@ -22,14 +22,7 @@ local cfg = settings.load(T{
     hide_while_zoning = true, hide_while_cutscene = true,
     hide_while_map = true, hide_while_chat = false,
     width = 330, rows = 7, scale = 1, opacity = 0.90, padding = 10,
-    colors = T{
-        background = T{ 0.045, 0.067, 0.105, 1 },
-        text = T{ 0.92, 0.95, 0.99, 1 },
-        accent = T{ 0.45, 0.89, 0.79, 1 },
-        muted = T{ 0.56, 0.62, 0.70, 1 },
-        warning = T{ 1, 0.79, 0.37, 1 },
-        due = T{ 1, 0.43, 0.42, 1 },
-    },
+    colors = hud.defaultColors(),
 })
 
 local ui = hud.new(settings.server_id)
