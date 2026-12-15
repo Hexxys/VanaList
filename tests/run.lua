@@ -87,9 +87,27 @@ local ioState = { MouseDrawCursor = false }
 ImGuiHoveredFlags_ChildWindows = 1
 local draw = {}
 function draw:AddLine(a, b, color, thickness)
-    if thickness == 1 then frame.divider = true
-    elseif thickness == 2 then frame.bar = b[1] - a[1]
-    else frame.strokes = (frame.strokes or 0) + 1 end
+    if a[2] == b[2] then
+        assert(thickness == 2 and color[4] >= 0.5)
+        frame.divider = true
+    else
+        frame.strokes = (frame.strokes or 0) + 1
+    end
+end
+function draw:PushClipRect(a, b, intersect)
+    assert(intersect and b[2] - a[2] == 20)
+    frame.sweep = b[1] - a[1]
+    push()
+end
+function draw:PopClipRect() pop() end
+function draw:AddRectFilled(a, b, color, radius)
+    assert(b[2] - a[2] == 20 and radius == 4)
+    if frame.sweep then
+        assert(color[1] < frame.baseColor)
+    else
+        frame.baseColor = color[1]
+        frame.bar = b[1] - a[1]
+    end
 end
 local font = { IsGlyphInFont = function(_, code) return code == 0x2713 and frame.glyph end }
 local im = {
@@ -235,7 +253,7 @@ assert(cfg.tasks[1].id == 2)
 render({ click = '##task', id = 'task1' })
 assert(cfg.auto_clear and cfg.clear_delay == 30)
 assert(cfg.tasks[2].done and cfg.tasks[2].clear_at == now + 30)
-assert(frame.strokes == 2 and frame.bar == 300)
+assert(frame.strokes == 2 and frame.bar == 300 and not frame.sweep)
 render({ glyph = true })
 assert(frame.tick and not frame.strokes and frame.divider)
 cfg.group_done = false
@@ -375,11 +393,15 @@ now = now + 0.25
 local key = 'task' .. fish.id
 render({ menu = 'Complete', id = key })
 assert(fish.clear_at == now + 30)
-now = now + 15
+now = now + 7.5
+render({ width = 400 })
+assert(frame.bar == 400 and frame.sweep == 100)
+now = now + 7.5
 render()
-assert(frame.bar == 150)
+assert(frame.bar == 300 and frame.sweep == 150)
 now = now + 15
 render({ menu = 'open', id = key })
+assert(frame.sweep == frame.bar and frame.bar == 300)
 assert(tasks.find(cfg, fish.id) == fish)
 render({ menu = 'Keep completed', id = key })
 assert(fish.done and not fish.clear_at and not frame.bar)

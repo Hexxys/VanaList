@@ -150,15 +150,24 @@ local function countdown(ui, task, cfg, now)
 end
 
 local green = { 0.43, 0.86, 0.55, 1 }
-local progress = { 0.43, 0.86, 0.55, 0.48 }
-local divider = { 0.72, 0.79, 0.86, 0.26 }
+local countdownBase = { 0.58, 0.60, 0.63, 0.32 }
+local elapsedTint = { 0.035, 0.045, 0.06, 0.85 }
+local rowRadius = 4
+local divider = { 0.72, 0.79, 0.86, 0.58 }
 local tick = '\226\156\147' -- U+2713
 
 local function completion(task, now, x, y, w, height)
     local draw = im.GetWindowDrawList()
-    if task.clear_at and task.clear_at > now then
-        local remaining = math.min(1, (task.clear_at - now) / task.clear_span)
-        draw:AddLine({ x, y + height - 2 }, { x + w * remaining, y + height - 2 }, im.GetColorU32(progress), 2)
+    if task.clear_at then
+        local elapsed = math.min(1, 1 - (task.clear_at - now) / task.clear_span)
+        local first, last = { x, y }, { x + w, y + height }
+        draw:AddRectFilled(first, last, im.GetColorU32(countdownBase), rowRadius)
+        if elapsed > 0 then
+            -- Clip the full rounded row so the moving edge stays straight.
+            draw:PushClipRect(first, { x + w * elapsed, y + height }, true)
+            draw:AddRectFilled(first, last, im.GetColorU32(elapsedTint), rowRadius)
+            draw:PopClipRect()
+        end
     end
     local center = x + 6 + im.CalcTextSize('[ ]') / 2
     local size = im.GetTextLineHeight()
@@ -252,7 +261,7 @@ local function list(ui, cfg, save, now)
         for i, task in ipairs(rows) do
             local ry = y + (i - 1) * (h + 4)
             if cfg.group_done and ui.active > 0 and i == ui.active + 1 then
-                im.GetWindowDrawList():AddLine({ x, ry - 2 }, { x + width, ry - 2 }, im.GetColorU32(divider), 1)
+                im.GetWindowDrawList():AddLine({ x, ry - 2 }, { x + width, ry - 2 }, im.GetColorU32(divider), 2)
             end
             local hovered = mx >= x and mx < x + width and my >= ry and my < ry + h + 4
             if row(ui, cfg, task, save, now, h, hovered) then target = task.id end
@@ -344,7 +353,7 @@ local infoPages = {
     },
     { 'Controls',
         { 'Add or cancel', 'Press Enter to save or Escape to cancel. Click + for timer and alert options.' },
-        { 'Auto-clear', 'The green line shows time left. Right-click and choose Keep completed to stop it. Set the delay for new completions in Options > Display.' },
+        { 'Auto-clear', 'The row darkens from left to right until the task clears. Right-click and choose Keep completed to stop it. Set the delay for new completions in Options > Display.' },
         { 'Complete or delete', 'Click once to complete. Clicking a completed task deletes it. Right-click to restore, edit or delete.' },
         { 'Reorder', 'Drag the :: handle. With completed tasks last, move tasks within their group.' },
         { 'Position', 'Drag the title to move the list. Use Options > Display to lock it or change the expansion direction. The header button collapses or expands the list.' },
@@ -403,7 +412,7 @@ function hud.render(ui, cfg, save, now)
     im.PushStyleColor(ImGuiCol_CheckMark, tint)
     im.PushStyleVar(ImGuiStyleVar_WindowPadding, { cfg.padding, cfg.padding })
     im.PushStyleVar(ImGuiStyleVar_WindowRounding, 8)
-    im.PushStyleVar(ImGuiStyleVar_FrameRounding, 4)
+    im.PushStyleVar(ImGuiStyleVar_FrameRounding, rowRadius)
     im.PushStyleVar(ImGuiStyleVar_ItemSpacing, { 6, 4 })
     im.PushStyleVar(ImGuiStyleVar_FramePadding, { 5, 5 })
     -- Save the fixed edge, letting ImGui apply the current auto-sized height.
