@@ -51,7 +51,8 @@ assert(item.title == 'Updated' and item.due == 500)
 local function noop() end
 local function yes() return true end
 local now, sounds, saves, messages = 1000, 0, 0, {}
-os.time = function() return now end
+os.time = function() return math.floor(now) end
+package.loaded.socket = { gettime = function() return now end }
 local cfg, switch
 local events = {}
 addon = { path = 'mock' }
@@ -84,7 +85,16 @@ local function point() return 0, 0 end
 ImGuiKey_Enter, ImGuiKey_KeypadEnter = 525, 627
 local ioState = { MouseDrawCursor = false }
 ImGuiHoveredFlags_ChildWindows = 1
+local draw = {}
+function draw:AddLine(a, b, color, thickness)
+    if thickness == 1 then frame.divider = true
+    elseif thickness == 2 then frame.bar = b[1] - a[1]
+    else frame.strokes = (frame.strokes or 0) + 1 end
+end
+local font = { IsGlyphInFont = function(_, code) return code == 0x2713 and frame.glyph end }
 local im = {
+    GetWindowDrawList = function() return draw end,
+    GetColorU32 = function(c) return c end,
     GetIO = function() return ioState end,
     IsWindowHovered = function(flags)
         assert(flags == ImGuiHoveredFlags_ChildWindows)
@@ -95,7 +105,7 @@ local im = {
     PushTextWrapPos = push, PopTextWrapPos = pop,
     PushStyleColor = push, PopStyleColor = pop, PushStyleVar = push, PopStyleVar = pop,
     PushID = function(key) id = key; push() end, PopID = function() id = nil; pop() end,
-    PushClipRect = push, PopClipRect = pop, PushFont = push, PopFont = pop, GetFont = noop,
+    PushClipRect = push, PopClipRect = pop, PushFont = push, PopFont = pop, GetFont = function() return font end,
     SetNextWindowPos = function(pos, _, pivot) top = pos[2] - pivot[2] * (frame.height or 100) end,
     GetWindowPos = function() return 30, top end,
     GetWindowHeight = function() return frame.height or 100 end,
@@ -110,8 +120,14 @@ local im = {
     SetNextItemWidth = noop, TextUnformatted = function(text)
         if frame.collect then table.insert(infoText, text) end
         if text == 'Buy oils' then labelX = cursorX end
-    end, TextColored = noop, SetKeyboardFocusHere = noop,
-    Checkbox = noop, SliderFloat = noop, SliderInt = noop, ColorEdit4 = noop,
+    end, TextColored = function(c, t)
+        if t == '\226\156\147' then frame.tick = c[2] > c[1] end
+    end, SetKeyboardFocusHere = noop,
+    Checkbox = function(label, value)
+        if frame.toggle == label then value[1] = not value[1]; return true end
+    end, SliderFloat = noop, SliderInt = function(label, value)
+        if frame.delay and label == 'Clear after' then value[1] = frame.delay; return true end
+    end, ColorEdit4 = noop,
     IsItemClicked = function(button) return button == 1 and frame.right and id == frame.id end,
     IsItemHovered = noop, IsAnyItemActive = noop, IsMouseDown = function() return frame.drag end,
     IsMouseDragging = function() return frame.drag end,
@@ -217,11 +233,18 @@ render({ drag = true, id = 'task2' })
 render({ y = 1 })
 assert(cfg.tasks[1].id == 2)
 render({ click = '##task', id = 'task1' })
-assert(cfg.tasks[2].done)
+assert(cfg.auto_clear and cfg.clear_delay == 30)
+assert(cfg.tasks[2].done and cfg.tasks[2].clear_at == now + 30)
+assert(frame.strokes == 2 and frame.bar == 300)
+render({ glyph = true })
+assert(frame.tick and not frame.strokes and frame.divider)
+cfg.group_done = false
 render()
+assert(not frame.divider)
+cfg.group_done = true
 assert(labelX == 6 + 4 * 7)
 render({ menu = 'Restore', id = 'task1' })
-assert(not cfg.tasks[2].done)
+assert(not cfg.tasks[2].done and not cfg.tasks[2].clear_at)
 render({ click = '##task', id = 'task1' })
 render({ click = '##task', id = 'task1' })
 assert(#cfg.tasks == 1)
@@ -279,6 +302,7 @@ now = 1040
 render()
 assert(sounds == 1)
 command('/todo done 3')
+assert(tasks.find(cfg, 3).clear_at == now + 30)
 command('/todo clear completed')
 assert(#cfg.tasks == 2)
 local previous = cfg
@@ -344,7 +368,60 @@ local fish = previous.tasks[#previous.tasks]
 assert(fish.title == 'Fish' and fish.due == now + 15)
 command('/todo add Conflict @2m --timer 5m')
 assert(previous.tasks[#previous.tasks] == fish)
+-- Keep works even when the deadline passes with the popup open.
+cfg = previous
+switch(cfg)
+now = now + 0.25
+local key = 'task' .. fish.id
+render({ menu = 'Complete', id = key })
+assert(fish.clear_at == now + 30)
+now = now + 15
+render()
+assert(frame.bar == 150)
+now = now + 15
+render({ menu = 'open', id = key })
+assert(tasks.find(cfg, fish.id) == fish)
+render({ menu = 'Keep completed', id = key })
+assert(fish.done and not fish.clear_at and not frame.bar)
+command('/todo done ' .. fish.id)
+assert(not fish.clear_at)
+switch(cfg)
+render()
+assert(tasks.find(cfg, fish.id) == fish)
+command('/todo settings')
+render({ delay = 5 })
+assert(cfg.clear_delay == 5)
+command('/todo restore ' .. fish.id)
+command('/todo done ' .. fish.id)
+assert(fish.clear_at == now + 5)
+render({ toggle = 'Auto-clear completed tasks' })
+assert(not cfg.auto_clear and not fish.clear_at)
+command('/todo restore ' .. fish.id)
+command('/todo done ' .. fish.id)
+assert(fish.done and not fish.clear_at)
+render({ toggle = 'Auto-clear completed tasks' })
+assert(cfg.auto_clear and not fish.clear_at)
+command('/todo done ' .. respawn.id)
+command('/todo hide')
+switch(cfg)
+now = now + 4.99
+render()
+assert(tasks.find(cfg, respawn.id))
+now = now + 0.02
+render()
+assert(not tasks.find(cfg, respawn.id) and tasks.find(cfg, fish.id))
 events.unload()
 assert(not ioState.MouseDrawCursor)
 assert(saves > 0)
-report('VanaList task, timer, command, HUD and character-switch tests passed.')
+local mixed = { tasks = {
+    { id = 1, done = true }, -- legacy
+    { id = 2, done = true, clear_at = now },
+    { id = 3, done = true, clear_at = now },
+    { id = 4, done = true, clear_at = now },
+    { id = 5, done = true, clear_at = now + 10 },
+} }
+local changed, nextClear = tasks.clearExpired(mixed, now, nil, 2, 3)
+assert(changed and nextClear == now and #mixed.tasks == 4)
+changed, nextClear = tasks.clearExpired(mixed, now)
+assert(changed and nextClear == now + 10 and #mixed.tasks == 2 and mixed.tasks[1].id == 1)
+report('VanaList task, auto-clear, timer, command, HUD and character-switch tests passed.')

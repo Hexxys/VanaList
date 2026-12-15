@@ -119,12 +119,16 @@ end
 
 local function context(ui, cfg, task, save)
     -- The popup is outside the HUD's child-window hover tree.
-    if im.IsItemClicked(1) then ui.contextOpen = true end
+    if im.IsItemClicked(1) then ui.contextId = task.id end
     if not im.BeginPopupContextItem('actions') then return end
-    ui.contextOpen = true
+    ui.contextId = task.id
     if im.MenuItem('Edit / timer') then edit(ui, task) end
     if im.MenuItem(task.done and 'Restore' or 'Complete') then
-        task.done = not task.done
+        tasks.setDone(cfg, task, not task.done, ui.now)
+        save()
+    end
+    if task.clear_at and im.MenuItem('Keep completed') then
+        tasks.keep(task)
         save()
     end
     im.Separator()
@@ -143,6 +147,32 @@ local function countdown(ui, task, cfg, now)
     elseif left <= cfg.warning then color = cfg.colors.warning end
     if not ui.times[task.id] then ui.times[task.id] = tasks.remaining(left) end
     return ui.times[task.id], color
+end
+
+local green = { 0.43, 0.86, 0.55, 1 }
+local progress = { 0.43, 0.86, 0.55, 0.48 }
+local divider = { 0.72, 0.79, 0.86, 0.26 }
+local tick = '\226\156\147' -- U+2713
+
+local function completion(task, now, x, y, w, height)
+    local draw = im.GetWindowDrawList()
+    if task.clear_at and task.clear_at > now then
+        local remaining = math.min(1, (task.clear_at - now) / task.clear_span)
+        draw:AddLine({ x, y + height - 2 }, { x + w * remaining, y + height - 2 }, im.GetColorU32(progress), 2)
+    end
+    local center = x + 6 + im.CalcTextSize('[ ]') / 2
+    local size = im.GetTextLineHeight()
+    local font = im.GetFont()
+    if font and font.IsGlyphInFont and font:IsGlyphInFont(0x2713) then
+        im.SetCursorScreenPos({ center - im.CalcTextSize(tick) / 2, y + (height - size) / 2 })
+        im.TextColored(green, tick)
+    else
+        -- Some custom fonts only cover ASCII.
+        local middle, color = y + height / 2, im.GetColorU32(green)
+        local bend = { center - size * 0.1, middle + size * 0.25 }
+        draw:AddLine({ center - size * 0.35, middle }, bend, color, size * 0.14)
+        draw:AddLine(bend, { center + size * 0.37, middle - size * 0.3 }, color, size * 0.14)
+    end
 end
 
 -- Overlay unformatted user text on a stable button ID. Titles containing
@@ -167,16 +197,19 @@ local function row(ui, cfg, task, save, now, height, hovered)
     if ui.reveal == task.id then im.SetScrollHereY(0.5); ui.reveal = nil end
     context(ui, cfg, task, save)
     if clicked and not ui.drag then
-        if task.done then tasks.remove(cfg, task.id) else task.done = true end
+        if task.done then tasks.remove(cfg, task.id) else tasks.setDone(cfg, task, true, ui.now) end
         save()
     end
     local timer, color = countdown(ui, task, cfg, now)
     local timerWidth = timer and (im.CalcTextSize(timer) + 10) or 0
     local top = y + (height - im.GetTextLineHeight()) / 2
-    local marker = task.done and '[x]' or '[ ]'
-    local labelX = x + 6 + im.CalcTextSize(marker .. ' ')
-    im.SetCursorScreenPos({ x + 6, top })
-    im.TextColored(task.done and colors.muted or colors.accent, marker)
+    local labelX = x + 6 + im.CalcTextSize('[ ] ')
+    if task.done then
+        completion(task, ui.now, x, y, w, height)
+    else
+        im.SetCursorScreenPos({ x + 6, top })
+        im.TextColored(colors.accent, '[ ]')
+    end
     im.SetCursorScreenPos({ labelX, top })
     im.PushClipRect({ labelX, y }, { x + w - timerWidth - 5, y + height }, true)
     im.PushStyleColor(ImGuiCol_Text, task.done and colors.muted or colors.text)
@@ -218,6 +251,9 @@ local function list(ui, cfg, save, now)
         end
         for i, task in ipairs(rows) do
             local ry = y + (i - 1) * (h + 4)
+            if cfg.group_done and ui.active > 0 and i == ui.active + 1 then
+                im.GetWindowDrawList():AddLine({ x, ry - 2 }, { x + width, ry - 2 }, im.GetColorU32(divider), 1)
+            end
             local hovered = mx >= x and mx < x + width and my >= ry and my < ry + h + 4
             if row(ui, cfg, task, save, now, h, hovered) then target = task.id end
         end
@@ -242,9 +278,9 @@ function hud.releaseCursor(ui)
 end
 
 local function updateCursor(ui)
-    local request = ui.enterSubmitted or ui.contextOpen
+    local request = ui.enterSubmitted or ui.contextId
     if not (request or ui.ownsCursor) then return end
-    if not ui.contextOpen and not im.IsWindowHovered(ImGuiHoveredFlags_ChildWindows) then
+    if not ui.contextId and not im.IsWindowHovered(ImGuiHoveredFlags_ChildWindows) then
         hud.releaseCursor(ui)
     elseif request and not im.GetIO().MouseDrawCursor then
         im.GetIO().MouseDrawCursor = true
@@ -255,7 +291,7 @@ end
 function hud.release(ui, save)
     hud.releaseCursor(ui)
     if ui.moving then ui.moving = nil; save() end
-    ui.drag, ui.typing = nil, false
+    ui.drag, ui.typing, ui.contextId = nil, false, nil
     ui.pendingEnter, ui.captureEnter = nil, false
 end
 
@@ -308,6 +344,7 @@ local infoPages = {
     },
     { 'Controls',
         { 'Add or cancel', 'Press Enter to save or Escape to cancel. Click + for timer and alert options.' },
+        { 'Auto-clear', 'The green line shows time left. Right-click and choose Keep completed to stop it. Set the delay for new completions in Options > Display.' },
         { 'Complete or delete', 'Click once to complete. Clicking a completed task deletes it. Right-click to restore, edit or delete.' },
         { 'Reorder', 'Drag the :: handle. With completed tasks last, move tasks within their group.' },
         { 'Position', 'Drag the title to move the list. Use Options > Display to lock it or change the expansion direction. The header button collapses or expands the list.' },
@@ -351,7 +388,7 @@ local function refresh(ui, cfg)
 end
 
 function hud.render(ui, cfg, save, now)
-    ui.contextOpen = false
+    ui.contextId = nil
     if ui.second ~= now or not ui.rows then ui.second, ui.times = now, {} end
     local c = cfg.colors
     local bg, tint = c.background, c.accent
@@ -386,7 +423,7 @@ function hud.render(ui, cfg, save, now)
         refresh(ui, cfg)
         header(ui, cfg, save)
         if cfg.collapsed then
-            ui.drag, ui.typing = nil, false
+            ui.drag, ui.typing, ui.contextId = nil, false, nil
             ui.pendingEnter, ui.captureEnter = nil, false
         else
             refresh(ui, cfg)
@@ -438,6 +475,15 @@ function hud.settings(ui, cfg, save)
                 check(cfg, 'visible', 'Show list', save)
                 check(cfg, 'locked', 'Lock position', save)
                 check(cfg, 'group_done', 'Completed tasks last', save)
+                check(cfg, 'auto_clear', 'Auto-clear completed tasks', function()
+                    if not cfg.auto_clear then
+                        for _, task in ipairs(cfg.tasks) do tasks.keep(task) end
+                    end
+                    save()
+                end)
+                if cfg.auto_clear then
+                    slider(ui, cfg, 'clear_delay', 'Clear after', 1, 300, '%d seconds')
+                end
                 im.SetNextItemWidth(175)
                 if im.BeginCombo('Expand list', cfg.grow_up and 'Up' or 'Down') then
                     for _, direction in ipairs({ 'Down', 'Up' }) do

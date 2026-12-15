@@ -6,6 +6,7 @@ addon.desc = 'A per-character task list with optional countdowns and reminders.'
 require('common')
 local ffi = require('ffi')
 local bit = require('bit')
+local gettime = require('socket').gettime
 local settings = require('settings')
 local chat = require('chat')
 local tasks = require('tasks')
@@ -16,6 +17,7 @@ local hud = require('hud')
 local cfg = settings.load(T{
     tasks = T{}, next_id = 1,
     x = 30, y = 160, visible = true, collapsed = false, locked = false,
+    auto_clear = true, clear_delay = 30,
     grow_up = false, group_done = true, chat = false, sound = false, warning = 300,
     hide_while_zoning = true, hide_while_cutscene = true,
     hide_while_map = true, hide_while_chat = false,
@@ -33,7 +35,7 @@ local cfg = settings.load(T{
 local ui = hud.new(settings.server_id)
 local lastTick
 local function save()
-    ui.rows = nil
+    ui.rows, ui.nextClear = nil, nil
     settings.save()
 end
 
@@ -126,7 +128,8 @@ end)
 ashita.events.register('d3d_present', 'vanalist_frame', function()
     ui.enterSubmitted = false
     if not settings.logged_in then hud.releaseCursor(ui); return end
-    local now = os.time()
+    ui.now = gettime()
+    local now = math.floor(ui.now)
     if now ~= lastTick then
         lastTick = now
         if tasks.expire(cfg, now, notify) then save() end
@@ -137,6 +140,12 @@ ashita.events.register('d3d_present', 'vanalist_frame', function()
         hud.release(ui, save)
     end
     hud.settings(ui, cfg, save)
+    -- Let menu actions on the last frame take priority over expiry.
+    if cfg.auto_clear and ui.now >= (ui.nextClear or 0) then
+        local changed, deadline = tasks.clearExpired(cfg, ui.now, ui.contextId, ui.edit, ui.drag)
+        if changed then save() end
+        ui.nextClear = deadline
+    end
 end)
 
 ashita.events.register('unload', 'vanalist_unload', function()
