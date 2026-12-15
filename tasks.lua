@@ -1,5 +1,6 @@
 -- Pure task operations. IDs stay stable across sorting, editing and deletion.
 local schedule = require('schedule')
+local items = require('itemlookup')
 local tasks = {}
 local units = { d = 86400, h = 3600, m = 60, s = 1 }
 local maxSeconds = 365 * 86400
@@ -36,6 +37,8 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now)
     local opts, duration
     title, opts, duration = schedule.parse(title)
     if not title then return nil, opts end
+    local itemError = items.validate(opts)
+    if itemError then return nil, itemError end
     if duration then
         if seconds ~= nil then return nil, 'Use just one timer per task.' end
         seconds = tasks.duration(duration)

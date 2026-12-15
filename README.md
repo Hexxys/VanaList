@@ -58,7 +58,11 @@ Open **+ > Counter**, enter your current progress and goal, then check **Auto-in
 | `Silk 0/12 @obtain:Silk_Thread @complete` | Units gained, with automatic completion at 12 |
 | `Trials 75/300 @wsp:Gun_of_Trials` | Estimated WS points with the specified item, starting from 75 |
 
-Names are case-insensitive exact matches. Use underscores for spaces. Item filters also accept numeric item IDs. For kills, choose `@credit:self`, `@credit:pet` (default), `@credit:party` or `@credit:alliance`. Each scope includes the previous ones. Only observed defeat messages with a recognized actor and monster count. Indirect deaths or pets that disappear immediately can be missed.
+Names are case-insensitive exact matches. Use underscores for spaces. Item filters also accept numeric item IDs. VanaList checks names and IDs against the local Ashita item data when you add or edit a task. This confirms the item exists. Trial and recipe eligibility are separate checks left to the player.
+
+In **+** > **Counter** > **Auto-increment**, select Crafted item, Item obtained or WS points. Type part of a name or the start of an ID to see up to 12 matches. Click a result to use its ID, especially for duplicate names. Leave the filter blank to count any item. The first lookup builds a local index over several frames. If a log name isn't recognized immediately, retry after indexing or use its ID.
+
+For kills, choose `@credit:self`, `@credit:pet` (default), `@credit:party` or `@credit:alliance`. Each scope includes the previous ones. Only observed defeat messages with a recognized actor and monster count. Indirect deaths or pets that disappear immediately can be missed.
 
 **Quantity vs batches.** Craft and obtain count units by default. Add `@count:events` for one increment per synth output or per item type gained in an inventory update batch. Obtain measures positive net changes across loaded bags, including purchases, trades and crafting. Sorting or moving items between bags within a batch does not add progress. A simultaneous gain and consumption can cancel out. Items in the treasure pool count only once received. Login, zoning and changes to available bags establish fresh baselines.
 

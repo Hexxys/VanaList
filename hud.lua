@@ -4,6 +4,7 @@ local tasks = require('tasks')
 local schedule = require('schedule')
 local rules = require('rules')
 local W = require('wsp')
+local items = require('itemlookup')
 local hud = {}
 
 local function counterDraft(t)
@@ -29,6 +30,28 @@ local function choose(label, options, selected)
     return selected
 end
 
+local function itemMatches(ui, d)
+    local text = d.subject[1]
+    if text == '' then return end
+    local matches, busy = items.search(text)
+    if matches[1] and matches[1].id == text and not im.IsItemActive() then
+        im.TextUnformatted(matches[1].name)
+        return
+    end
+    if #matches > 0 then
+        if im.BeginChild('##itemMatches', {0, im.GetFrameHeight() * math.min(4,#matches)}, 0) then
+            for _, row in ipairs(matches) do
+                if im.Selectable(row.name .. '  [' .. row.id .. ']', false) then
+                    d.subject[1], ui.error = row.id, nil
+                end
+            end
+        end
+        im.EndChild()
+    end
+    if busy then im.TextUnformatted('Indexing items...')
+    elseif #matches == 0 then im.TextUnformatted('No matching items.') end
+end
+
 local function counterInputs(ui)
     local d = ui.counter
     im.Checkbox('Counter', d.enabled)
@@ -44,10 +67,13 @@ local function counterInputs(ui)
         if d.kind == 'wsp' or d.kind == 'kill' or d.kind == 'craft' or d.kind == 'obtain' then
             im.SetNextItemWidth(-1)
             local hintText = d.kind == 'kill' and 'Monster name (blank for any)' or 'Item name or ID (blank for any)'
+            local previous = d.subject[1]
             if im.InputTextWithHint('##subject', hintText, d.subject, 100, ImGuiInputTextFlags_EnterReturnsTrue) then
                 enter = true
             end
             ui.typing = ui.typing or im.IsItemActive()
+            if previous ~= d.subject[1] then ui.error = nil end
+            if d.kind ~= 'kill' then itemMatches(ui, d) end
             if d.kind == 'wsp' then
                 im.TextUnformatted('Estimate only. Check XP eligibility.')
                 local inv = AshitaCore:GetMemoryManager():GetInventory()
@@ -546,7 +572,7 @@ local infoPages = {
         { 'Automatic counters', 'Use + > Counter > Auto-increment, or add a shortcut after a counter. Add @complete to finish at the goal. Otherwise click once more. Right-click to adjust manually.' },
         { 'Defeats', 'Crabs 0/20 @kill:Robber_Crab @credit:party\n@kill counts any monster. Credit options are self, pet (you and your pet), party or alliance.' },
         { 'Synthesis', 'Practice 0/25 @synth\nUse @synth:success, @synth:hq or @synth:failure to filter attempts. Success includes HQ.' },
-        { 'Items', 'Make ingots 0/36 @craft:Iron_Ingot\nFarm silk 0/12 @obtain:Silk_Thread\nCount units by default. Add @count:events for batches. Inventory gains include purchases and trades.' },
+        { 'Items', 'Make ingots 0/36 @craft:Iron_Ingot\nFarm silk 0/12 @obtain:Silk_Thread\nType part of an item name in the auto-increment filter and click a match to use its ID.\nCount units by default. Add @count:events for batches. Inventory gains include purchases and trades.' },
         { 'WS points (estimated)', 'Trials 0/300 @wsp:Gun_of_Trials\nA landed WS adds 1. Closing a level 1, 2 or 3 skillchain gives 2, 3 or 5 total. Use the current main or ranged item to filter. Check XP eligibility and enter previous points yourself.' },
     },
     { 'Calendar',

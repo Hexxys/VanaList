@@ -6,6 +6,23 @@ local observe = require('observations')
 local oldCore = AshitaCore
 local cfg = {tasks={}, history={}, next_id=1, auto_clear=true, clear_delay=10, group_done=true}
 local ui = {flashes={}}
+local names={[123]='Silk Thread',[100]='Sword',[200]='Gun of Trials',[300]='.',[700]='Silk'}
+local lookups=0
+local resources={}
+function resources:GetItemById(id)
+    lookups=lookups+1
+    if names[id] then return {Id=id,Name={names[id]},LogNameSingular={id==123 and 'spool of silk thread' or nil}} end
+end
+function resources:GetItemByName(text,lang)
+    assert(lang==0)
+    for id,name in pairs(names) do
+        if text:lower()==name:lower() then return self:GetItemById(id) end
+    end
+end
+AshitaCore={GetResourceManager=function() return resources end}
+local items=require('itemlookup')
+items.step()
+assert(lookups==0)
 local function add(title)
     local item = assert(tasks.put(cfg,nil,title,nil,false,false,100))
     local _,round = schedule.parse(schedule.describe(item))
@@ -44,6 +61,36 @@ local gains=add('Gains 0/20 @obtain:123 @count:events')
 local points=add('Trial 10/300 @wsp')
 local main=add('Sword 0/300 @wsp:100')
 local ranged=add('Gun 0/300 @wsp:Gun_of_Trials')
+local function invalid(filter)
+    local before=cfg.next_id
+    local saved,err=tasks.put(cfg,ranged.id,'Oops 0/100 '..filter,nil,false,false,100)
+    assert(not saved and err and cfg.next_id==before,filter)
+    assert(ranged.subject=='Gun of Trials' and ranged.goal==300 and ranged.tracker=='wsp')
+end
+for _,kind in ipairs({'wsp','craft','obtain'}) do
+    for _,bad in ipairs({'0','65535','300','999999999999','101','Silk_Thred','1e2'}) do
+        invalid('@'..kind..':'..bad)
+    end
+    assert(not items.validate({tracker=kind}))
+end
+local before=lookups
+local matches,busy=items.search('siLk')
+assert(#matches==0 and busy)
+items.step()
+matches,busy=items.search('siLk')
+assert(lookups==before+512 and busy and #matches==1 and matches[1].id=='123')
+items.step()
+matches=items.search('siLk')
+assert(matches[1].id=='700' and matches[2].id=='123')
+assert(items.search('of_tri')[1].id=='200' and items.search('12')[1].id=='123')
+assert(items.search('spool')[1].id=='123' and #items.search('[')==0)
+for i=1,130 do items.step() end
+matches,busy=items.search('silk')
+assert(not busy and lookups==before+65534)
+invalid('@craft:Silk_Thred')
+assert(not items.validate({tracker='obtain',subject='Spool of Silk Thread'}))
+local numeric={tracker='wsp',subject='00200'}
+assert(not items.validate(numeric) and numeric.subject=='200')
 local state=track.new(cfg)
 local members = {[0]=10,[1]=11,[6]=12}
 local party={
@@ -69,10 +116,7 @@ local mem={
     GetParty=function() return party end, GetEntity=function() return entities end,
     GetInventory=function() return inv end,
 }
-local names={[123]='Silk Thread',[100]='Sword',[200]='Gun of Trials'}
-AshitaCore={GetMemoryManager=function() return mem end, GetResourceManager=function()
-    return {GetItemById=function(_,id) return {Name={names[id]}} end}
-end}
+AshitaCore.GetMemoryManager=function() return mem end
 local now=50
 local function flush(dt)
     now=now+dt

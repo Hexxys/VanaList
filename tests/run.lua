@@ -556,6 +556,18 @@ render({click='Save'})
 assert(practice.done and practice.progress==2 and practice.clear_at and cfg.history[1].tracker=='synth')
 local again=tasks.recover(cfg,cfg.history[1],true,now)
 assert(again.progress==0 and again.autoFinish and again.tracker=='synth')
+AshitaCore.GetResourceManager=function() return {
+    GetItemById=function(_,id) if id==123 then return {Id=id,Name={'Silk Thread'}} end end
+} end
+local countBefore=#cfg.tasks
+render({click='+##timer', ['##title']='Find silk', toggle='Counter'})
+render({toggle='Auto-increment', direction='Item obtained', ['##progress']='0/8', ['##subject']='silk th'})
+render({click='Add'})
+assert(#cfg.tasks==countBefore)
+render({direction='Silk Thread  [123]'})
+render({click='Add'})
+local picked=cfg.tasks[#cfg.tasks]
+assert(#cfg.tasks==countBefore+1 and picked.subject=='123' and picked.tracker=='obtain')
 AshitaCore=oldCore
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy

@@ -13,6 +13,7 @@ local tasks = require('tasks')
 local commands = require('commands')
 local visibility = require('visibility')
 local hud = require('hud')
+local items = require('itemlookup')
 local tracking = require('tracking')
 
 local cfg = settings.load(T{
@@ -135,6 +136,7 @@ end)
 ashita.events.register('d3d_present', 'vanalist_frame', function()
     ui.enterSubmitted = false
     if not settings.logged_in then hud.releaseCursor(ui); return end
+    items.step()
     ui.now = gettime()
     local now = math.floor(ui.now)
     if now ~= lastTick then
