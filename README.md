@@ -15,7 +15,7 @@ Click **Info** beside **Options** for timer shorthand, controls and slash comman
 - **Add** — Click the input, type a task and press Enter. Escape cancels an active draft.
 - **Quick timer** — End a task with a space and a duration, e.g. `Check for respawns @6m30s`. The list shows only the name and a live countdown. This also works when editing a task and restarts its timer. Use one timer per task.
 - **Add a timer** — Click **+** beside the input. Enter a duration such as `45s`, `2h 15m` or `1d12h`. Chat and sound alerts default to off. Enable either for this task or change the defaults under **Options > Timers**. Click Add or press Enter.
-- **Complete and delete** — Click a task to mark it complete with a green check. A divider separates completed tasks when grouped last. Clicking a completed task deletes it immediately. Right-click and choose Restore to make it active again.
+- **Complete and delete** — Click a regular task or a full counter to mark it complete with a green check. A divider separates completed tasks when grouped last. Clicking a completed task deletes it immediately. Right-click and choose Restore to make it active again.
 - **Edit** — Right-click a task and choose Edit / timer. A blank duration keeps the existing deadline. Enter a new duration to restart it or click Remove and save to clear it.
 - **Auto-clear** — New completions clear after 30 seconds by default. The row darkens from left to right. The lighter area shows how much time remains. The countdown continues while the list is hidden. Deadlines survive reloads and time offline counts. Change the delay for future completions in **Options > Display** (1 to 300 seconds). Turning auto-clear off cancels pending deadlines.
 - **Keep completed** — Right-click a task during its countdown and choose **Keep completed** to leave it checked indefinitely. Tasks completed before upgrading also stay. Manual deletion and `/todo clear completed` still remove kept tasks.
@@ -38,7 +38,7 @@ Type shortcuts at the end of a task, separated by spaces, or use **+ > Insert sh
 | `Check AF @job:RNG` | Trigger on your main job, including when already playing it. |
 | `Restock @zone:Jeuno @job:COR @only` | Show only while both conditions match. |
 | `Check AH @daily` | After completion, reopen at the next local midnight, including after logout. |
-| `Farm silk 0/12 #Crafting` | Right-click to increment or decrement. Mark complete yourself when ready. Search for #Crafting in History or All tasks. |
+| `Farm silk 0/12 #Crafting` | Left-click to add 1. Reaching 12/12 leaves the task open. Click again to complete it. Right-click to adjust the count, complete early or delete. Search for #Crafting in History or All tasks. |
 
 For daily tasks, auto-clear and bulk clearing hide the current occurrence. Explicit deletion stops recurrence. Keep completed lasts until the next daily reset. New cycles start with zero progress and a fresh timer. Open tasks carry forward without duplicates.
 

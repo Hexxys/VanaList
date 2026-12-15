@@ -252,7 +252,13 @@ local function row(ui, cfg, task, save, now, height, hovered)
     if ui.reveal == task.id then im.SetScrollHereY(0.5); ui.reveal = nil end
     context(ui, cfg, task, save)
     if clicked and not ui.drag then
-        if task.done then tasks.remove(cfg, task.id) else tasks.setDone(cfg, task, true, ui.now) end
+        if task.done then
+            tasks.remove(cfg, task.id)
+        elseif task.goal and task.progress < task.goal then
+            task.progress = task.progress + 1
+        else
+            tasks.setDone(cfg, task, true, ui.now)
+        end
         save()
     end
     local timer, color = countdown(ui, task, cfg, now)
@@ -285,7 +291,13 @@ local function row(ui, cfg, task, save, now, height, hovered)
         im.PushTextWrapPos(im.GetFontSize() * 24)
         im.TextUnformatted(schedule.describe(task))
         im.PopTextWrapPos()
-        im.TextColored(colors.muted, task.done and 'Click to delete  /  Right-click to restore' or 'Click to complete  /  Right-click to edit')
+        local action = 'Click to complete  /  Right-click to edit'
+        if task.done then
+            action = 'Click to delete  /  Right-click to restore'
+        elseif task.goal and task.progress < task.goal then
+            action = 'Click to add 1  /  Right-click for options'
+        end
+        im.TextColored(colors.muted, action)
         im.EndTooltip()
     end
     im.PopID()
@@ -414,7 +426,7 @@ local infoPages = {
     },
     { 'Context',
         { 'Job and zone', 'Buy oils @zone:Jeuno\nCheck AF @job:RNG\nUse underscores for spaces. Combine both to require both. Add @only to hide again when you leave.' },
-        { 'Daily and progress', 'Check AH @daily resets at local midnight after completion. Farm silk 0/12 #Crafting adds a counter and category. Right-click to adjust the count.' },
+        { 'Daily and progress', 'Check AH @daily resets at local midnight after completion. Farm silk 0/12 #Crafting adds a counter and category. Click to add 1. Once full, click again to complete. Right-click to adjust or finish early.' },
         { 'History', 'Use /vl history to search, restore, repeat or manage hidden tasks. /vl undo restores the most recent entry. End a title with -- to keep shortcuts literal.' },
     },
     { 'Calendar',
@@ -424,7 +436,7 @@ local infoPages = {
     { 'Controls',
         { 'Add or cancel', 'Press Enter to save or Escape to cancel. Click + for timer and alert options.' },
         { 'Auto-clear', 'The row darkens from left to right until the task clears. Right-click and choose Keep completed to stop it. Set the delay for new completions in Options > Display.' },
-        { 'Complete or delete', 'Click once to complete. Clicking a completed task deletes it. Right-click to restore, edit or delete.' },
+        { 'Complete or delete', 'Click a regular task or full counter to complete. Clicking a completed task deletes it. Right-click to restore, edit or delete.' },
         { 'Reorder', 'Drag the :: handle. With completed tasks last, move tasks within their group.' },
         { 'Position', 'Drag the title to move the list. Use Options > Display to lock it or change the expansion direction. The header button collapses or expands the list.' },
     },

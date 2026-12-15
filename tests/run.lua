@@ -496,6 +496,23 @@ assert(not silk.done and silk.progress == 8)
 command('/todo delete ' .. fresh.id)
 command('/todo undo')
 assert(tasks.find(cfg,fresh.id))
+local counter = tasks.find(cfg, fresh.id)
+local clickCounter = {click = '##task', id = 'task' .. counter.id}
+local historyCount = #cfg.history
+for n = 1, counter.goal do
+    render(clickCounter)
+    assert(counter.progress == n and not counter.done and not counter.clear_at)
+    assert(#cfg.history == historyCount)
+end
+render(clickCounter)
+assert(counter.done and counter.progress == counter.goal and counter.clear_at)
+assert(cfg.history[1].id == counter.id and cfg.history[1].progress == counter.goal)
+render(clickCounter)
+assert(not tasks.find(cfg, counter.id))
+render({id = 'task' .. silk.id, menu = 'Complete'})
+assert(silk.done and silk.progress == 8)
+render({click = '##task', id = 'task' .. silk.id})
+assert(not tasks.find(cfg, silk.id))
 command('/todo history')
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy
