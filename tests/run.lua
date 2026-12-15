@@ -1,4 +1,5 @@
 -- Run from the project root with LuaJIT. No game installation required.
+dofile('tests/context.lua')
 local tasks = require('tasks')
 assert(tasks.duration('1D 2h 3m4s') == 93784)
 assert(tasks.duration('365d') == 31536000)
@@ -177,7 +178,7 @@ local im = {
         item = label
         return label == frame.click and (not frame.id or id == frame.id)
     end,
-    SmallButton = noop, BeginPopupContextItem = function() return frame.menu and id == frame.id end,
+    SmallButton = function(label) return frame.small == label and id == frame.id end, BeginPopupContextItem = function() return frame.menu and id == frame.id end,
     MenuItem = function(label) return frame.menu == label end, EndPopup = noop,
     InputTextWithHint = function(label, hint, buf)
         if label == '##title' then assert(hint == 'Add a task...' or hint == 'Edit task') end
@@ -475,6 +476,27 @@ assert(not tasks.find(cfg, respawn.id) and tasks.find(cfg, fish.id))
 events.unload()
 assert(not ioState.MouseDrawCursor)
 assert(saves > 0)
+command('/todo show')
+render({click='+##timer', ['##title']='Night shift', direction='Night   @18:00-06:00VT'})
+render({click='Add'})
+local night = cfg.tasks[#cfg.tasks]
+assert(night.startVT==2592 and night.endVT==864)
+command('/todo add Farm silk #Weaving 0/12')
+local silk = cfg.tasks[#cfg.tasks]
+command('/todo progress ' .. silk.id .. ' 7')
+render({id = 'task' .. silk.id, menu = 'Increase progress'})
+assert(silk.progress == 8 and silk.category == 'Weaving')
+command('/todo done ' .. silk.id)
+command('/todo history')
+render({['##search'] = 'weaving', id = 'entry1', small = 'Repeat'})
+local fresh = cfg.tasks[#cfg.tasks]
+assert(fresh.id ~= silk.id and fresh.progress == 0 and fresh.category == 'Weaving')
+render({id='entry1', small='Restore'})
+assert(not silk.done and silk.progress == 8)
+command('/todo delete ' .. fresh.id)
+command('/todo undo')
+assert(tasks.find(cfg,fresh.id))
+command('/todo history')
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy
     { id = 2, done = true, clear_at = now },
