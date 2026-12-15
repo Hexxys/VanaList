@@ -1,5 +1,6 @@
 -- Run from the project root with LuaJIT. No game installation required.
 dofile('tests/context.lua')
+dofile('tests/tracking.lua')
 local tasks = require('tasks')
 assert(tasks.duration('1D 2h 3m4s') == 93784)
 assert(tasks.duration('365d') == 31536000)
@@ -103,6 +104,13 @@ end
 function draw:PopClipRect() pop() end
 function draw:AddRectFilled(a, b, color, radius)
     assert(b[2] - a[2] == 20 and radius == 4)
+    if color == cfg.colors.counter_fill then
+        frame.fill = frame.clip[2] - a[1]
+        return
+    elseif color ~= cfg.colors.elapsed and color ~= cfg.colors.remaining then
+        frame.flash = true
+        return
+    end
     frame.bar = b[1] - a[1]
     if color == cfg.colors.elapsed then
         assert(frame.clip[1] == a[1])
@@ -276,7 +284,7 @@ assert(cfg.auto_clear and cfg.clear_delay == 30)
 assert(cfg.tasks[2].done and cfg.tasks[2].clear_at == now + 30)
 assert(frame.strokes == 2 and frame.bar == 300 and not frame.sweep)
 render({ glyph = true })
-assert(frame.tick and not frame.strokes and frame.divider)
+assert(frame.tick and not frame.strokes and not frame.divider)
 cfg.group_done = false
 render()
 assert(not frame.divider)
@@ -505,6 +513,7 @@ local clickCounter = {click = '##task', id = 'task' .. counter.id}
 local historyCount = #cfg.history
 for n = 1, counter.goal do
     render(clickCounter)
+    assert(frame.fill == 300 * n / counter.goal)
     assert(counter.progress == n and not counter.done and not counter.clear_at)
     assert(#cfg.history == historyCount)
 end
@@ -518,6 +527,36 @@ assert(silk.done and silk.progress == 8)
 render({click = '##task', id = 'task' .. silk.id})
 assert(not tasks.find(cfg, silk.id))
 command('/todo history')
+-- Exercise the actual editor, packet callback, batched save and completion path.
+render({click='+##timer', ['##title']='Practice', toggle='Counter'})
+render({toggle='Auto-increment', direction='Synthesis attempt', ['##progress']='0/2'})
+render({toggle='Complete at goal',click='Add'})
+local practice=cfg.tasks[#cfg.tasks]
+assert(practice.tracker=='synth' and practice.goal==2 and practice.autoFinish)
+local oldCore=AshitaCore
+AshitaCore={GetMemoryManager=function() return {
+    GetParty=function() return {GetMemberTargetIndex=function() return 9 end} end,
+    GetPlayer=function() return nil end, GetEntity=function() return nil end,
+} end}
+local anim={id=0x030,data=string.rep(string.char(0),8)..string.char(9,0,0,0,2,0,0,0)}
+local savesBefore=saves
+events.packet_in(anim)
+events.packet_in(anim)
+render()
+assert(practice.progress==1 and frame.fill==150 and frame.flash and saves==savesBefore+1)
+render({id='task'..practice.id,menu='Pause tracking'})
+now=now+3
+events.packet_in(anim)
+render()
+assert(practice.progress==1 and practice.paused)
+render({id='task'..practice.id,menu='Resume tracking'})
+render({id='task'..practice.id,menu='Edit / timer'})
+events.packet_in(anim)
+render({click='Save'})
+assert(practice.done and practice.progress==2 and practice.clear_at and cfg.history[1].tracker=='synth')
+local again=tasks.recover(cfg,cfg.history[1],true,now)
+assert(again.progress==0 and again.autoFinish and again.tracker=='synth')
+AshitaCore=oldCore
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy
     { id = 2, done = true, clear_at = now },

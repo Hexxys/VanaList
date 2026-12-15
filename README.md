@@ -4,7 +4,7 @@ A compact task list for Ashita v4. Keep errands and timed reminders on screen, w
 
 ## Install
 
-Extract the release ZIP into the folder containing Ashita-cli.exe. For a manual install, copy the six root Lua files and chime.wav into `addons/vanalist/`. No other addon is required.
+Extract the release ZIP into the folder containing Ashita-cli.exe. For a manual install, copy all root Lua files and chime.wav into `addons/vanalist/`. No other addon is required.
 
 Load with `/addon load vanalist`. To load automatically, add that command to your startup script after `/load addons`. Sign in to a character to see the HUD. Use `/todo resetpos` to recover an off-screen list.
 
@@ -15,11 +15,11 @@ Click **Info** beside **Options** for timer shorthand, controls and slash comman
 - **Add** — Click the input, type a task and press Enter. Escape cancels an active draft.
 - **Quick timer** — End a task with a space and a duration, e.g. `Check for respawns @6m30s`. The list shows only the name and a live countdown. This also works when editing a task and restarts its timer. Use one timer per task.
 - **Add a timer** — Click **+** beside the input. Enter a duration such as `45s`, `2h 15m` or `1d12h`. Chat and sound alerts default to off. Enable either for this task or change the defaults under **Options > Timers**. Click Add or press Enter.
-- **Complete and delete** — Click a regular task or a full counter to mark it complete with a green check. A divider separates completed tasks when grouped last. Clicking a completed task deletes it immediately. Right-click and choose Restore to make it active again.
+- **Complete and delete** — Click a regular task or a full counter to mark it complete with a green check. During auto-clear the row stays in place. With grouping enabled, only completed tasks without a countdown move below the divider. Clicking a completed task deletes it immediately. Right-click and choose Restore to make it active again.
 - **Edit** — Right-click a task and choose Edit / timer. A blank duration keeps the existing deadline. Enter a new duration to restart it or click Remove and save to clear it.
 - **Auto-clear** — New completions clear after 30 seconds by default. The row darkens from left to right. The lighter area shows how much time remains. The countdown continues while the list is hidden. Deadlines survive reloads and time offline counts. Change the delay for future completions in **Options > Display** (1 to 300 seconds). Turning auto-clear off cancels pending deadlines.
 - **Keep completed** — Right-click a task during its countdown and choose **Keep completed** to leave it checked indefinitely. Tasks completed before upgrading also stay. Manual deletion and `/todo clear completed` still remove kept tasks.
-- **Reorder** — Drag the **::** handle onto another row. Drag past the top or bottom to scroll. With completed tasks grouped last, reorder within each group. Disable grouping to mix active and completed tasks.
+- **Reorder** — Drag the **::** handle onto another row. Drag past the top or bottom to scroll. With grouping enabled, rows counting down remain in the main group. Reorder within each group. Disable grouping to mix active and completed tasks.
 - **Move and collapse** — Drag the VanaList title to move the HUD. The header button collapses or expands it. Locking the position leaves tasks interactive.
 - **Expansion direction** — Choose **Options > Display > Expand list**. Down keeps the top edge fixed (default). Up keeps the bottom edge fixed until the header reaches the top of the screen. Switching direction preserves task order.
 - **Colors** — Under **Options > Colors**, click a swatch to open the picker. **Original** restores the color from when you opened it. **Default** restores just that element to its factory color. Task background, time remaining, time elapsed and divider each have their own color and opacity.
@@ -41,6 +41,38 @@ Type shortcuts at the end of a task, separated by spaces, or use **+ > Insert sh
 | `Farm silk 0/12 #Crafting` | Left-click to add 1. Reaching 12/12 leaves the task open. Click again to complete it. Right-click to adjust the count, complete early or delete. Search for #Crafting in History or All tasks. |
 
 For daily tasks, auto-clear and bulk clearing hide the current occurrence. Explicit deletion stops recurrence. Keep completed lasts until the next daily reset. New cycles start with zero progress and a fresh timer. Open tasks carry forward without duplicates.
+
+## Automatic counters
+
+Open **+ > Counter**, enter your current progress and goal, then check **Auto-increment**. Pick one event per counter. Leave the name blank to match any relevant event. You can also type everything on one line or use `/vl add`.
+
+| Example | What counts |
+| --- | --- |
+| `Hunting 0/100 @kill` | Defeats credited to you or your pet |
+| `Crabs 0/25 @kill:Robber_Crab @credit:party` | Party and party pet defeats of Robber Crabs |
+| `Practice 0/50 @synth` | All your resolved synth attempts, including breaks |
+| `Cook 0/20 @synth:success` | Normal and high-quality successes |
+| `Lucky day 0/5 @synth:hq` | High-quality results only |
+| `Breaks 0/5 @synth:failure` | Failed synths |
+| `Ingots 0/36 @craft:Iron_Ingot` | Units produced in successful synths |
+| `Silk 0/12 @obtain:Silk_Thread @complete` | Units gained, with automatic completion at 12 |
+| `Trials 75/300 @wsp:Gun_of_Trials` | Estimated WS points with the specified item, starting from 75 |
+
+Names are case-insensitive exact matches. Use underscores for spaces. Item filters also accept numeric item IDs. For kills, choose `@credit:self`, `@credit:pet` (default), `@credit:party` or `@credit:alliance`. Each scope includes the previous ones. Only observed defeat messages with a recognized actor and monster count. Indirect deaths or pets that disappear immediately can be missed.
+
+**Quantity vs batches.** Craft and obtain count units by default. Add `@count:events` for one increment per synth output or per item type gained in an inventory update batch. Obtain measures positive net changes across loaded bags, including purchases, trades and crafting. Sorting or moving items between bags within a batch does not add progress. A simultaneous gain and consumption can cancel out. Items in the treasure pool count only once received. Login, zoning and changes to available bags establish fresh baselines.
+
+**Timing.** Counters run while the HUD is hidden. Use `@firesday`, `@night` or another calendar window to restrict counting. A single Vana time starts counting once due. Job and zone shortcuts trigger once unless paired with `@only`. An ordinary duration remains a reminder. Multiple matching tasks can advance from the same event.
+
+**Controls.** Right-click to pause, resume, or adjust progress. Left-click still adds one. Counters stop at the goal. Check **Complete at goal** or append `@complete` to finish automatically on the last increment. Repeat starts a fresh counter with its original rule. Adjust fill and flash under **Options > Display** and the fill color under **Options > Colors**.
+
+### Weapon Skill Points
+
+The **~** prefix marks an estimate. VanaList uses the [HorizonXI WSP scoring table](https://horizonffxi.wiki/Weapon_Skill_Points). A landed WS earns 1 point. Closing level 1, 2 or 3 earns **2, 3 or 5 total**. A miss earns zero. A zero-damage hit can count. Multiple hits or targets count once. Only your own observed WS results are scored.
+
+Use **Use main** or **Use range** to bind a task to an equipped item ID. A bare `@wsp` combines all recognized WS results. Equipment is sampled at resolution, so fast swaps or identical item IDs can affect attribution. The addon does not read hidden latent data, recover previous points, or verify XP eligibility. Start with known progress, pause for ineligible targets, and use `/vl progress <id> <count>` for corrections.
+
+Check the [HorizonXI addon list](https://horizonxi.com/addons) before using a build on that server.
 
 ## Vana'diel scheduling
 
@@ -97,4 +129,4 @@ Ashita saves tasks and preferences under `config/addons/vanalist/<character>_<se
 
 Run `luajit tests/run.lua` from the project root for offline regression tests. The tests simulate Ashita events and ImGui interactions. In-game checks should include keyboard focus while typing, drag and scroll behavior, zoning, character changes, and the sound and chat reminders.
 
-Pushing a tag such as `v1.2.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.
+Pushing a tag such as `v1.3.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.

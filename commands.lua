@@ -52,7 +52,8 @@ function commands.handle(e, cfg, ui, save, message, loggedIn)
         if not item or item.done or not item.goal or tonumber(value) > item.goal then
             return message('Use /todo progress <id> <count> on an open counter up to its goal.')
         end
-        item.progress = tonumber(value)
+        local delta = tonumber(value) - item.progress
+        if delta > 0 then tasks.advance(cfg, item, delta, gettime()) else item.progress = tonumber(value) end
     elseif cmd == 'list' then
         local rows = tasks.view(cfg)
         if #rows == 0 then message('No tasks yet.') end
