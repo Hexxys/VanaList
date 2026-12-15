@@ -1,6 +1,6 @@
 addon.name = 'vanalist'
 addon.author = 'Hexxys'
-addon.version = '1.0.0'
+addon.version = '1.2.0'
 addon.desc = 'A per-character task list with optional countdowns and reminders.'
 
 require('common')
@@ -15,7 +15,7 @@ local visibility = require('visibility')
 local hud = require('hud')
 
 local cfg = settings.load(T{
-    tasks = T{}, next_id = 1,
+    tasks = T{}, next_id = 1, history = T{}, retention = 100,
     x = 30, y = 160, visible = true, collapsed = false, locked = false,
     auto_clear = true, clear_delay = 30,
     grow_up = false, group_done = true, chat = false, sound = false, warning = 300,
@@ -28,7 +28,7 @@ local cfg = settings.load(T{
 local ui = hud.new(settings.server_id)
 local lastTick
 local function save()
-    ui.rows, ui.nextClear = nil, nil
+    ui.rows, ui.nextClear, lastTick = nil, nil, nil
     settings.save()
 end
 
@@ -36,8 +36,8 @@ local function message(text)
     print(chat.header('VanaList'):append(chat.message(text)))
 end
 
-local function notify(task)
-    if task.chat then message('Due: ' .. task.title) end
+local function notify(task, event)
+    if task.chat then message(event .. ': ' .. task.title) end
     if task.sound then ashita.misc.play_sound(addon.path .. '\\chime.wav') end
 end
 
@@ -60,8 +60,8 @@ end)
 -- different frames. A neutral poll must not cancel a buffered key-down.
 local enter, keypadEnter = 0x1C, 0x9C
 local function editing()
-    return settings.logged_in and cfg.visible and not cfg.collapsed
-        and (ui.typing or ui.enterSubmitted or ui.captureEnter or ui.pendingEnter)
+    return settings.logged_in and (ui.searching or (cfg.visible and not cfg.collapsed
+        and (ui.typing or ui.enterSubmitted or ui.captureEnter or ui.pendingEnter)))
 end
 
 ashita.events.register('key', 'vanalist_return', function(e)
@@ -124,8 +124,8 @@ ashita.events.register('d3d_present', 'vanalist_frame', function()
     ui.now = gettime()
     local now = math.floor(ui.now)
     if now ~= lastTick then
+        if tasks.tick(cfg, now, nil, notify, ui) then save() end
         lastTick = now
-        if tasks.expire(cfg, now, notify) then save() end
     end
     if not visibility.ShouldHide(cfg) then
         hud.render(ui, cfg, save, now)
@@ -133,6 +133,7 @@ ashita.events.register('d3d_present', 'vanalist_frame', function()
         hud.release(ui, save)
     end
     hud.settings(ui, cfg, save)
+    hud.history(ui, cfg, save, now)
     -- Let menu actions on the last frame take priority over expiry.
     if cfg.auto_clear and ui.now >= (ui.nextClear or 0) then
         local changed, deadline = tasks.clearExpired(cfg, ui.now, ui.contextId, ui.edit, ui.drag)

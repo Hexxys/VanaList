@@ -1,11 +1,13 @@
 local gettime = require('socket').gettime
 local tasks = require('tasks')
+local schedule = require('schedule')
 local commands = {}
 
 local help = {
     '/todo add <task> [@6m30s or --timer 1h30m]   |   /todo list',
     '/todo done <id>   |   restore <id>   |   delete <id>   |   clear completed',
     '/todo show   |   hide   |   collapse   |   expand   |   lock   |   unlock',
+    '/todo history   |   undo   |   progress <id> <count>',
     '/todo settings   |   resetpos   |   help',
 }
 
@@ -37,13 +39,27 @@ function commands.handle(e, cfg, ui, save, message, loggedIn)
         local task, err = tasks.put(cfg, nil, args, duration, cfg.chat, cfg.sound, os.time())
         if not task then return message(err) end
         message(('Added #%d: %s'):format(task.id, task.title))
+    elseif cmd == 'history' then
+        ui.journal[1] = not ui.journal[1]
+        return
+    elseif cmd == 'undo' then
+        if not cfg.history[1] then return message('No history to restore.') end
+        local item = tasks.recover(cfg, cfg.history[1], false, os.time())
+        message('Restored ' .. item.title)
+    elseif cmd == 'progress' then
+        local id, value = args:match('^(%d+)%s+(%d+)$')
+        local item = tasks.find(cfg, tonumber(id))
+        if not item or item.done or not item.goal or tonumber(value) > item.goal then
+            return message('Use /todo progress <id> <count> on an open counter up to its goal.')
+        end
+        item.progress = tonumber(value)
     elseif cmd == 'list' then
         local rows = tasks.view(cfg)
         if #rows == 0 then message('No tasks yet.') end
         local now = os.time()
         for _, task in ipairs(rows) do
             local timer = not task.done and task.due > 0 and ('  ' .. tasks.remaining(task.due - now)) or ''
-            message(('#%d [%s] %s%s'):format(task.id, task.done and 'x' or ' ', task.title, timer))
+            message(('#%d [%s] %s%s'):format(task.id, task.done and 'x' or ' ', schedule.describe(task), timer))
         end
         return
     elseif cmd == 'clear' and args:lower() == 'completed' then

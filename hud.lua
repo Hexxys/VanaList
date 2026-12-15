@@ -1,10 +1,12 @@
 local im = require('imgui')
 local bit = require('bit')
 local tasks = require('tasks')
+local schedule = require('schedule')
 local hud = {}
 
 function hud.new(characterId)
     return {
+        journal = {false}, query = {''}, hidden = {}, windows = {},
         windowsHeld = {}, dataHeld = {}, stateHeld = {},
         trace = { windows = 0, buffer = 0, poll = 0, submit = 0 },
         draftId = 'draft_' .. tostring(characterId) .. '_', options = { false }, info = { false }, open = { true }, title = { '' }, timer = { '' }, revision = 0 }
@@ -21,7 +23,11 @@ end
 local function edit(ui, task)
     reset(ui)
     ui.edit, ui.more, ui.focus = task.id, true, true
-    ui.title[1] = task.title
+    ui.title[1] = schedule.describe(task)
+    -- Preserve literal suffixes on old tasks when opening the editor.
+    if not task.suffix and schedule.parse(task.title) ~= task.title then
+        ui.title[1] = task.title .. ' --'
+    end
     ui.chat, ui.sound = { task.chat }, { task.sound }
 end
 
@@ -50,6 +56,18 @@ local function hint(text)
     if im.IsItemHovered() then im.SetTooltip(text) end
 end
 
+local shortcuts = {
+    {'Daily', '@daily'}, {'Full moon', '@fullmoon'}, {'New moon', '@newmoon'},
+    {'Vana time', '@18:00VT'}, {'Firesday', '@firesday'},
+    {'Night', '@night'}, {'Dusk to dawn', '@dusktodawn'},
+    {'Counter', '0/12'}, {'Category', '#Shopping'}, {'Only while matching', '@only'},
+}
+local function addShortcut(ui, token)
+    if #ui.title[1] + #token + 1 > 500 then ui.error = 'The task is too long.'; return end
+    ui.title[1] = ui.title[1]:gsub('%s+$','') .. ' ' .. token
+    ui.revision, ui.focus = ui.revision + 1, true
+end
+
 local function input(ui, cfg, save, now)
     local wasTyping = ui.typing
     ui.typing = false
@@ -60,7 +78,7 @@ local function input(ui, cfg, save, now)
     if ui.focus then im.SetKeyboardFocusHere(0); ui.focus = false end
     local h = im.GetFrameHeight()
     im.SetNextItemWidth(-h - 6)
-    local enter = im.InputTextWithHint('##title', ui.edit and 'Edit task' or 'Add a task...', ui.title, 241,
+    local enter = im.InputTextWithHint('##title', ui.edit and 'Edit task' or 'Add a task...', ui.title, 513,
         ImGuiInputTextFlags_EnterReturnsTrue)
     ui.enterSubmitted = enter
     ui.typing = im.IsItemActive()
@@ -88,6 +106,18 @@ local function input(ui, cfg, save, now)
             enter, ui.enterSubmitted = true, true
         end
         ui.typing = ui.typing or im.IsItemActive()
+        im.SetNextItemWidth(-1)
+        if im.BeginCombo('##shortcuts', 'Insert shortcut...') then
+            local ctx = schedule.context(now)
+            if ctx.job and im.Selectable('Current job   ' .. ctx.job) then addShortcut(ui, '@job:' .. ctx.job) end
+            if ctx.zoneId and im.Selectable('Current zone   ' .. ctx.zone) then addShortcut(ui, '@zone:' .. ctx.zoneId) end
+            for _, entry in ipairs(shortcuts) do
+                local hours = schedule.periods[entry[2]]
+                local label = entry[1] .. '   ' .. entry[2] .. (hours and '   ' .. hours or '')
+                if im.Selectable(label) then addShortcut(ui, entry[2]) end
+            end
+            im.EndCombo()
+        end
         im.Checkbox('Chat', ui.chat)
         im.SameLine()
         im.Checkbox('Sound', ui.sound)
@@ -122,6 +152,11 @@ local function context(ui, cfg, task, save)
     if im.IsItemClicked(1) then ui.contextId = task.id end
     if not im.BeginPopupContextItem('actions') then return end
     ui.contextId = task.id
+    if task.goal and not task.done then
+        if task.progress < task.goal and im.MenuItem('Increase progress') then task.progress = task.progress + 1; save() end
+        if task.progress > 0 and im.MenuItem('Decrease progress') then task.progress = task.progress - 1; save() end
+        im.Separator()
+    end
     if im.MenuItem('Edit / timer') then edit(ui, task) end
     if im.MenuItem(task.done and 'Restore' or 'Complete') then
         tasks.setDone(cfg, task, not task.done, ui.now)
@@ -140,7 +175,19 @@ local function context(ui, cfg, task, save)
 end
 
 local function countdown(ui, task, cfg, now)
-    if task.done or task.due == 0 then return end
+    if task.done then return end
+    local window = ui.windows[task.id]
+    if window then
+        if not ui.times[task.id] then
+            local label = tasks.remaining(window.left)
+            if window.active and not window.point then label = 'Active ' .. label end
+            ui.times[task.id] = label
+        end
+        local color = window.active and (window.point and cfg.colors.due or cfg.colors.accent)
+            or (window.left <= cfg.warning and cfg.colors.warning or cfg.colors.text)
+        return ui.times[task.id], color
+    end
+    if task.due == 0 then return end
     local left = task.due - now
     local color = cfg.colors.text
     if left <= 0 then color = cfg.colors.due
@@ -208,7 +255,13 @@ local function row(ui, cfg, task, save, now, height, hovered)
     if ui.reveal == task.id then im.SetScrollHereY(0.5); ui.reveal = nil end
     context(ui, cfg, task, save)
     if clicked and not ui.drag then
-        if task.done then tasks.remove(cfg, task.id) else tasks.setDone(cfg, task, true, ui.now) end
+        if task.done then
+            tasks.remove(cfg, task.id)
+        elseif task.goal and task.progress < task.goal then
+            task.progress = task.progress + 1
+        else
+            tasks.setDone(cfg, task, true, ui.now)
+        end
         save()
     end
     local timer, color = countdown(ui, task, cfg, now)
@@ -224,7 +277,10 @@ local function row(ui, cfg, task, save, now, height, hovered)
     im.SetCursorScreenPos({ labelX, top })
     im.PushClipRect({ labelX, y }, { x + w - timerWidth - 5, y + height }, true)
     im.PushStyleColor(ImGuiCol_Text, task.done and colors.muted or colors.text)
-    im.TextUnformatted(task.title)
+    local label = task.title
+    if task.category then label = '#' .. task.category .. ' ' .. label end
+    if task.goal then label = ('%d/%d '):format(task.progress,task.goal) .. label end
+    im.TextUnformatted(label)
     im.PopStyleColor()
     im.PopClipRect()
     if timer then
@@ -236,9 +292,15 @@ local function row(ui, cfg, task, save, now, height, hovered)
     im.Dummy({ w, height })
     if over and not ui.drag and im.BeginTooltip() then
         im.PushTextWrapPos(im.GetFontSize() * 24)
-        im.TextUnformatted(task.title)
+        im.TextUnformatted(schedule.describe(task))
         im.PopTextWrapPos()
-        im.TextColored(colors.muted, task.done and 'Click to delete  /  Right-click to restore' or 'Click to complete  /  Right-click to edit')
+        local action = 'Click to complete  /  Right-click to edit'
+        if task.done then
+            action = 'Click to delete  /  Right-click to restore'
+        elseif task.goal and task.progress < task.goal then
+            action = 'Click to add 1  /  Right-click for options'
+        end
+        im.TextColored(colors.muted, action)
         im.EndTooltip()
     end
     im.PopID()
@@ -258,7 +320,7 @@ local function list(ui, cfg, save, now)
         local target
         if #rows == 0 then
             im.AlignTextToFramePadding()
-            im.TextColored(cfg.colors.muted, 'No tasks yet. Type one below.')
+            im.TextColored(cfg.colors.muted, #cfg.tasks == 0 and 'No tasks yet. Type one below.' or 'No matching tasks. See History.')
         end
         local bg = cfg.colors.task_bg
         im.PushStyleColor(ImGuiCol_Button, bg)
@@ -316,8 +378,11 @@ local function header(ui, cfg, save)
     local width = im.GetContentRegionAvail()
     local optionsWidth = im.CalcTextSize('Options') + 12
     local infoWidth = im.CalcTextSize('Info') + 12
+    local historyWidth = im.CalcTextSize('History') + 12
     local handleWidth = math.max(1, width - optionsWidth - infoWidth - h - 18)
-    local label = ('VanaList    %d open'):format(ui.active)
+    local showHistory = handleWidth >= historyWidth + im.CalcTextSize('VanaList') + 16
+    if showHistory then handleWidth = handleWidth - historyWidth - 6 end
+    local label = ('VanaList   %d'):format(ui.active)
     if im.CalcTextSize(label) + 10 > handleWidth then label = 'VanaList' end
     im.PushStyleColor(ImGuiCol_Text, cfg.colors.accent)
     im.PushStyleColor(ImGuiCol_Button, { 0, 0, 0, 0 })
@@ -336,6 +401,10 @@ local function header(ui, cfg, save)
         save()
     end
     im.SameLine(0, 6)
+    if showHistory then
+        if im.Button('History', { historyWidth, h }) then ui.journal[1] = not ui.journal[1] end
+        im.SameLine(0, 6)
+    end
     if im.Button('Options', { optionsWidth, h }) then ui.options[1] = not ui.options[1] end
     im.SameLine(0, 6)
     if im.Button('Info', { infoWidth, h }) then ui.info[1] = not ui.info[1] end
@@ -358,10 +427,20 @@ local infoPages = {
         { 'Reminders',
           'Click + to choose chat or sound for a task. Both default to off under Options > Timers. Timers keep running while logged out.' },
     },
+    { 'Context',
+        { 'Job and zone', 'Buy oils @zone:Jeuno\nCheck AF @job:RNG\nUse underscores for spaces. Combine both to require both. Add @only to hide again when you leave.' },
+        { 'Daily and progress', 'Check AH @daily resets at local midnight after completion. Farm silk 0/12 #Crafting adds a counter and category. Click to add 1. Once full, click again to complete. Right-click to adjust or finish early.' },
+        { 'History', 'Use /vl history to search, restore, repeat or manage hidden tasks. /vl undo restores the most recent entry. End a title with -- to keep shortcuts literal.' },
+    },
+    { 'Calendar',
+        { 'Time of day', '@night       18:00-06:00\n@dusktodawn  17:00-07:00\nCombine with a day or moon phase, e.g. Fish @fullmoon @night.' },
+        { 'Vana time', 'Visit NPC @18:00VT sets a one-time alarm. Night shift @18:00-06:00VT repeats each game night until completed.' },
+        { 'Windows', 'Try @fullmoon, @newmoon or @firesday. Combine windows to find their overlap. Active shows the time left before closing.' },
+    },
     { 'Controls',
         { 'Add or cancel', 'Press Enter to save or Escape to cancel. Click + for timer and alert options.' },
         { 'Auto-clear', 'The row darkens from left to right until the task clears. Right-click and choose Keep completed to stop it. Set the delay for new completions in Options > Display.' },
-        { 'Complete or delete', 'Click once to complete. Clicking a completed task deletes it. Right-click to restore, edit or delete.' },
+        { 'Complete or delete', 'Click a regular task or full counter to complete. Clicking a completed task deletes it. Right-click to restore, edit or delete.' },
         { 'Reorder', 'Drag the :: handle. With completed tasks last, move tasks within their group.' },
         { 'Position', 'Drag the title to move the list. Use Options > Display to lock it or change the expansion direction. The header button collapses or expands the list.' },
     },
@@ -400,7 +479,7 @@ local flags = bit.bor(ImGuiWindowFlags_NoDecoration, ImGuiWindowFlags_NoMove,
     ImGuiWindowFlags_NoSavedSettings, ImGuiWindowFlags_NoFocusOnAppearing,
     ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoNav)
 local function refresh(ui, cfg)
-    if not ui.rows then ui.rows, ui.active = tasks.view(cfg) end
+    if not ui.rows then ui.rows, ui.active = tasks.view(cfg, ui.hidden) end
 end
 
 function hud.render(ui, cfg, save, now)
@@ -547,6 +626,7 @@ function hud.settings(ui, cfg, save)
     if im.Begin('VanaList  /  Settings###vanalist_settings', ui.options, ImGuiWindowFlags_AlwaysAutoResize) then
         if im.BeginTabBar('##vl_tabs') then
             if im.BeginTabItem('Display') then
+                if im.Button('History / all tasks') then ui.journal[1] = true end
                 check(cfg, 'visible', 'Show list', save)
                 check(cfg, 'locked', 'Lock position', save)
                 check(cfg, 'group_done', 'Completed tasks last', save)
@@ -613,6 +693,110 @@ function hud.settings(ui, cfg, save)
         ui.modified = false
         save()
     end
+end
+
+local function journalRows(ui, cfg, save, now, archive)
+    local query = ui.query[1]:lower()
+    local rows = archive and cfg.history or cfg.tasks
+    local found = false
+    if im.BeginChild(archive and '##past' or '##all', {0, 0}, 0) then
+        for i, task in ipairs(rows) do
+            local title = schedule.describe(task)
+            if title:lower():find(query,1,true) then
+                if found then im.Separator() end
+                found = true
+                im.PushID('entry' .. i)
+                im.PushTextWrapPos(0)
+                im.TextUnformatted(title)
+                im.PopTextWrapPos()
+                local changed = false
+                if archive then
+                    im.TextColored(cfg.colors.muted, task.kind .. os.date('  %b %d, %Y  %H:%M', task.stamp))
+                    if im.SmallButton('Restore') then
+                        ui.reveal = tasks.recover(cfg, task, false, now).id
+                        changed = true
+                    end
+                    im.SameLine()
+                    if im.SmallButton('Repeat') then
+                        ui.reveal = tasks.recover(cfg, task, true, now).id
+                        changed = true
+                    end
+                    im.SameLine()
+                    if im.SmallButton('Forget') then table.remove(cfg.history,i); changed = true end
+                else
+                    local status = task.parked and 'Until midnight' or (task.done and 'Completed'
+                        or (ui.hidden[task.id] and 'Waiting' or 'Open'))
+                    im.TextColored(cfg.colors.muted, '#' .. task.id .. '   ' .. status)
+                    if not task.parked then
+                        if im.SmallButton('Edit') then
+                            cfg.visible, cfg.collapsed, ui.journal[1] = true, false, false
+                            edit(ui, task)
+                            changed = true
+                        end
+                        im.SameLine()
+                    end
+                    if im.SmallButton(task.done and 'Restore' or 'Complete') then
+                        tasks.setDone(cfg, task, not task.done, ui.now)
+                        changed = true
+                    end
+                    im.SameLine()
+                    if im.SmallButton('Delete') then tasks.remove(cfg,task.id); changed = true end
+                end
+                im.PopID()
+                if changed then save(); break end
+            end
+        end
+        if not found then im.TextUnformatted('No matching entries.') end
+    end
+    im.EndChild()
+end
+
+function hud.history(ui, cfg, save, now)
+    ui.searching = false
+    if not ui.journal[1] then ui.confirmClear, ui.newLimit = false, nil; return end
+    im.SetNextWindowSize({440, 420}, ImGuiCond_FirstUseEver)
+    if im.Begin('VanaList  /  History###vanalist_history', ui.journal, ImGuiWindowFlags_NoSavedSettings) then
+        im.SetNextItemWidth(-1)
+        im.InputTextWithHint('##search', 'Search tasks and categories...', ui.query, 128, 0)
+        ui.searching = im.IsItemActive()
+        if im.BeginTabBar('##journal') then
+            if im.BeginTabItem('History') then
+                local limit = {ui.newLimit or cfg.retention}
+                im.SetNextItemWidth(145)
+                if im.SliderInt('Keep entries', limit, 1, 500, '%d', ImGuiSliderFlags_AlwaysClamp) then
+                    ui.newLimit = limit[1]
+                end
+                if ui.newLimit then
+                    im.TextUnformatted(('Keep %d most recent entries?'):format(ui.newLimit))
+                    if im.SmallButton('Apply limit') then
+                        cfg.retention, ui.newLimit = ui.newLimit, nil
+                        tasks.trim(cfg)
+                        save()
+                    end
+                    im.SameLine()
+                    if im.SmallButton('Cancel limit') then ui.newLimit = nil end
+                end
+                if ui.confirmClear then
+                    if im.SmallButton('Confirm clear history') then
+                        cfg.history, ui.confirmClear = T{}, false
+                        save()
+                    end
+                    im.SameLine()
+                    if im.SmallButton('Cancel clear') then ui.confirmClear = false end
+                else
+                    if im.SmallButton('Clear history') then ui.confirmClear = true end
+                end
+                journalRows(ui, cfg, save, now, true)
+                im.EndTabItem()
+            end
+            if im.BeginTabItem('All tasks') then
+                journalRows(ui, cfg, save, now, false)
+                im.EndTabItem()
+            end
+            im.EndTabBar()
+        end
+    end
+    im.End()
 end
 
 return hud

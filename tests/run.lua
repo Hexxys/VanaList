@@ -1,4 +1,5 @@
 -- Run from the project root with LuaJIT. No game installation required.
+dofile('tests/context.lua')
 local tasks = require('tasks')
 assert(tasks.duration('1D 2h 3m4s') == 93784)
 assert(tasks.duration('365d') == 31536000)
@@ -177,7 +178,7 @@ local im = {
         item = label
         return label == frame.click and (not frame.id or id == frame.id)
     end,
-    SmallButton = noop, BeginPopupContextItem = function() return frame.menu and id == frame.id end,
+    SmallButton = function(label) return frame.small == label and id == frame.id end, BeginPopupContextItem = function() return frame.menu and id == frame.id end,
     MenuItem = function(label) return frame.menu == label end, EndPopup = noop,
     InputTextWithHint = function(label, hint, buf)
         if label == '##title' then assert(hint == 'Add a task...' or hint == 'Edit task') end
@@ -475,6 +476,48 @@ assert(not tasks.find(cfg, respawn.id) and tasks.find(cfg, fish.id))
 events.unload()
 assert(not ioState.MouseDrawCursor)
 assert(saves > 0)
+command('/todo show')
+render({click='+##timer', ['##title']='Night shift', direction='Night   @night   18:00-06:00'})
+render({click='Add'})
+local night = cfg.tasks[#cfg.tasks]
+render({click='+##timer', ['##title']='Extended shift', direction='Dusk to dawn   @dusktodawn   17:00-07:00'})
+render({click='Add'})
+local extended = cfg.tasks[#cfg.tasks]
+assert(extended.startVT==2448 and extended.endVT==1008 and extended.suffix==' @dusktodawn')
+assert(night.startVT==2592 and night.endVT==864 and night.suffix==' @night')
+command('/todo add Farm silk #Weaving 0/12')
+local silk = cfg.tasks[#cfg.tasks]
+command('/todo progress ' .. silk.id .. ' 7')
+render({id = 'task' .. silk.id, menu = 'Increase progress'})
+assert(silk.progress == 8 and silk.category == 'Weaving')
+command('/todo done ' .. silk.id)
+command('/todo history')
+render({['##search'] = 'weaving', id = 'entry1', small = 'Repeat'})
+local fresh = cfg.tasks[#cfg.tasks]
+assert(fresh.id ~= silk.id and fresh.progress == 0 and fresh.category == 'Weaving')
+render({id='entry1', small='Restore'})
+assert(not silk.done and silk.progress == 8)
+command('/todo delete ' .. fresh.id)
+command('/todo undo')
+assert(tasks.find(cfg,fresh.id))
+local counter = tasks.find(cfg, fresh.id)
+local clickCounter = {click = '##task', id = 'task' .. counter.id}
+local historyCount = #cfg.history
+for n = 1, counter.goal do
+    render(clickCounter)
+    assert(counter.progress == n and not counter.done and not counter.clear_at)
+    assert(#cfg.history == historyCount)
+end
+render(clickCounter)
+assert(counter.done and counter.progress == counter.goal and counter.clear_at)
+assert(cfg.history[1].id == counter.id and cfg.history[1].progress == counter.goal)
+render(clickCounter)
+assert(not tasks.find(cfg, counter.id))
+render({id = 'task' .. silk.id, menu = 'Complete'})
+assert(silk.done and silk.progress == 8)
+render({click = '##task', id = 'task' .. silk.id})
+assert(not tasks.find(cfg, silk.id))
+command('/todo history')
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy
     { id = 2, done = true, clear_at = now },
