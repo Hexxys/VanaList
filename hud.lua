@@ -58,7 +58,8 @@ end
 
 local shortcuts = {
     {'Daily', '@daily'}, {'Full moon', '@fullmoon'}, {'New moon', '@newmoon'},
-    {'Vana time', '@18:00VT'}, {'Night', '@18:00-06:00VT'}, {'Firesday', '@firesday'},
+    {'Vana time', '@18:00VT'}, {'Firesday', '@firesday'},
+    {'Night', '@night'}, {'Dusk to dawn', '@dusktodawn'},
     {'Counter', '0/12'}, {'Category', '#Shopping'}, {'Only while matching', '@only'},
 }
 local function addShortcut(ui, token)
@@ -111,7 +112,9 @@ local function input(ui, cfg, save, now)
             if ctx.job and im.Selectable('Current job   ' .. ctx.job) then addShortcut(ui, '@job:' .. ctx.job) end
             if ctx.zoneId and im.Selectable('Current zone   ' .. ctx.zone) then addShortcut(ui, '@zone:' .. ctx.zoneId) end
             for _, entry in ipairs(shortcuts) do
-                if im.Selectable(entry[1] .. '   ' .. entry[2]) then addShortcut(ui, entry[2]) end
+                local hours = schedule.periods[entry[2]]
+                local label = entry[1] .. '   ' .. entry[2] .. (hours and '   ' .. hours or '')
+                if im.Selectable(label) then addShortcut(ui, entry[2]) end
             end
             im.EndCombo()
         end
@@ -430,7 +433,8 @@ local infoPages = {
         { 'History', 'Use /vl history to search, restore, repeat or manage hidden tasks. /vl undo restores the most recent entry. End a title with -- to keep shortcuts literal.' },
     },
     { 'Calendar',
-        { 'Vana time', 'Visit NPC @18:00VT sets a one-time alarm. Hunt undead @18:00-06:00VT repeats each game night until completed.' },
+        { 'Time of day', '@night       18:00-06:00\n@dusktodawn  17:00-07:00\nCombine with a day or moon phase, e.g. Fish @fullmoon @night.' },
+        { 'Vana time', 'Visit NPC @18:00VT sets a one-time alarm. Night shift @18:00-06:00VT repeats each game night until completed.' },
         { 'Windows', 'Try @fullmoon, @newmoon or @firesday. Combine windows to find their overlap. Active shows the time left before closing.' },
     },
     { 'Controls',

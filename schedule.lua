@@ -1,6 +1,11 @@
 -- Calendar boundaries follow Hexxys' VanaClock. All durations are Earth seconds.
 local S = {}
 local day = 3456
+-- Reuse the explicit VT parser so aliases share its boundary and overlap rules.
+S.periods = {
+    ['@dusktodawn'] = '17:00-07:00',
+    ['@night'] = '18:00-06:00',
+}
 local days = { 'firesday','earthsday','watersday','windsday','iceday','lightningsday','lightsday','darksday' }
 local jobs = { 'WAR','MNK','WHM','BLM','RDM','THF','PLD','DRK','BST','BRD','RNG','SAM','NIN','DRG','SMN','BLU','COR','PUP','DNC','SCH','GEO','RUN' }
 local weekdays, jobIds = {}, {}
@@ -57,9 +62,9 @@ function S.parse(title)
             key, value = 'moon', arg
         elseif lower:sub(1,1) == '@' and weekdays[arg] then
             key, value = 'weekday', weekdays[arg]
-        elseif lower:match('^@%d.*vt$') then
+        elseif S.periods[lower] or lower:match('^@%d.*vt$') then
             key = 'startVT'
-            local time = arg:sub(1,-3)
+            local time = S.periods[lower] or arg:sub(1,-3)
             local first, last = time:match('^(.+)%-(.+)$')
             value = vt(first or time)
             opts.endVT = last and vt(last)

@@ -47,10 +47,13 @@ For daily tasks, auto-clear and bulk clearing hide the current occurrence. Expli
 | Example | Behavior |
 | --- | --- |
 | `Check NPC @18:00VT` | One-time alarm for the next occurrence. Stays due until completed or rescheduled. |
-| `Hunt undead @18:00-06:00VT` | Show remaining time until night, then time left before dawn. |
+| `@night` | 18:00-06:00 VT, across midnight |
+| `@dusktodawn` | 17:00-07:00 VT, including dusk and dawn |
 | `Go fishing @fullmoon` | Follow the full moon window. Also supports `@newmoon`. |
 | `Craft @firesday` | Follow an elemental day. All eight Vana'diel weekday names work. |
 | `Fish @fullmoon @18:00-06:00VT` | Show the next overlap. An overnight window ends early if the moon phase ends at midnight. |
+
+Both overnight shortcuts follow the [HorizonXI time-of-day table](https://horizonffxi.wiki/Time_of_Day). Combine one time window with a moon phase or weekday, such as Fish @fullmoon @night. Explicit VT ranges still work.
 
 Calendar calculations use Ashita game time with VanaClock's calendar rules and an Earth-time fallback. VanaClock does not need to be installed. Displayed countdowns use Earth time. A window includes its start and excludes its end. When a window closes the next one appears until you complete the task. Missed windows skip ahead. A one-time alarm remains due across logout.
 

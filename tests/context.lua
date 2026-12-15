@@ -11,6 +11,26 @@ local function window(tokens, now, start, finish)
     local a,b = s.window(options(tokens),now)
     assert(a == start and b == finish, tokens .. ' at ' .. now .. ': ' .. tostring(a) .. ', ' .. tostring(b))
 end
+for alias, hours in pairs({
+    ['@dusktodawn']='17:00-07:00', ['@night']='18:00-06:00',
+}) do
+    local named = options(alias:upper())
+    local explicit = options('@' .. hours .. 'VT')
+    assert(named.startVT == explicit.startVT and named.endVT == explicit.endVT)
+    for _, raw in ipairs({0, named.startVT-1, named.startVT, named.endVT-1, named.endVT, day-1}) do
+        local a,b = s.window(explicit,raw)
+        window(alias,raw,a,b)
+    end
+end
+assert(not s.parse('Conflict @night @dusktodawn'))
+assert(not s.parse('Conflict @dusktodawn @18:00VT'))
+for _, literal in ipairs({'@morning','@dawn','@dusk'}) do
+    assert(s.parse('Test '..literal) == 'Test '..literal)
+end
+window('@fullmoon @dusktodawn',0,42*day,42*day+1008)
+window('@dusktodawn',day-1,2448,day+1008)
+window('@dusktodawn',day+1008,day+2448,2*day+1008)
+window('@night',day-1,2592,day+864)
 window('@newmoon',0,0,7*day)
 window('@fullmoon',0,42*day,49*day)
 window('@fullmoon',48*day,48*day,49*day)

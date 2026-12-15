@@ -477,10 +477,14 @@ events.unload()
 assert(not ioState.MouseDrawCursor)
 assert(saves > 0)
 command('/todo show')
-render({click='+##timer', ['##title']='Night shift', direction='Night   @18:00-06:00VT'})
+render({click='+##timer', ['##title']='Night shift', direction='Night   @night   18:00-06:00'})
 render({click='Add'})
 local night = cfg.tasks[#cfg.tasks]
-assert(night.startVT==2592 and night.endVT==864)
+render({click='+##timer', ['##title']='Extended shift', direction='Dusk to dawn   @dusktodawn   17:00-07:00'})
+render({click='Add'})
+local extended = cfg.tasks[#cfg.tasks]
+assert(extended.startVT==2448 and extended.endVT==1008 and extended.suffix==' @dusktodawn')
+assert(night.startVT==2592 and night.endVT==864 and night.suffix==' @night')
 command('/todo add Farm silk #Weaving 0/12')
 local silk = cfg.tasks[#cfg.tasks]
 command('/todo progress ' .. silk.id .. ' 7')
