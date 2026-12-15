@@ -68,6 +68,38 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now)
     return task
 end
 
+-- Only newly completed tasks get deadlines. A missing deadline also marks a kept task.
+function tasks.keep(task)
+    task.clear_at, task.clear_span = nil, nil
+end
+
+function tasks.setDone(cfg, task, done, now)
+    if task.done == done then return end
+    task.done = done
+    if done and cfg.auto_clear then
+        task.clear_at, task.clear_span = now + cfg.clear_delay, cfg.clear_delay
+    else
+        tasks.keep(task)
+    end
+end
+
+-- Return the earliest remaining deadline so idle frames can skip scanning the list.
+function tasks.clearExpired(cfg, now, menu, edit, drag)
+    local changed, deadline = false, math.huge
+    for i = #cfg.tasks, 1, -1 do
+        local task = cfg.tasks[i]
+        if task.done and task.clear_at then
+            if task.clear_at <= now and task.id ~= menu and task.id ~= edit and task.id ~= drag then
+                table.remove(cfg.tasks, i)
+                changed = true
+            else
+                deadline = math.min(deadline, task.clear_at)
+            end
+        end
+    end
+    return changed, deadline
+end
+
 function tasks.remove(cfg, id)
     local _, index = tasks.find(cfg, id)
     if index then return table.remove(cfg.tasks, index) end

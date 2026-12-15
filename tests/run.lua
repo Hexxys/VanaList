@@ -51,7 +51,8 @@ assert(item.title == 'Updated' and item.due == 500)
 local function noop() end
 local function yes() return true end
 local now, sounds, saves, messages = 1000, 0, 0, {}
-os.time = function() return now end
+os.time = function() return math.floor(now) end
+package.loaded.socket = { gettime = function() return now end }
 local cfg, switch
 local events = {}
 addon = { path = 'mock' }
@@ -84,7 +85,40 @@ local function point() return 0, 0 end
 ImGuiKey_Enter, ImGuiKey_KeypadEnter = 525, 627
 local ioState = { MouseDrawCursor = false }
 ImGuiHoveredFlags_ChildWindows = 1
+local draw = {}
+function draw:AddLine(a, b, color, thickness)
+    if a[2] == b[2] then
+        assert(thickness == 2 and color[4] >= 0.5)
+        frame.divider = true
+    else
+        frame.strokes = (frame.strokes or 0) + 1
+    end
+end
+function draw:PushClipRect(a, b, intersect)
+    assert(intersect and b[2] - a[2] == 20)
+    frame.clip = { a[1], b[1] }
+    push()
+end
+function draw:PopClipRect() pop() end
+function draw:AddRectFilled(a, b, color, radius)
+    assert(b[2] - a[2] == 20 and radius == 4)
+    frame.bar = b[1] - a[1]
+    if color == cfg.colors.elapsed then
+        assert(frame.clip[1] == a[1])
+        frame.sweep = frame.clip[2] - a[1]
+    else
+        assert(color == cfg.colors.remaining and frame.clip[2] == b[1])
+        frame.remaining = b[1] - frame.clip[1]
+    end
+end
+ImGuiColorEditFlags_AlphaBar, ImGuiColorEditFlags_NoAlpha = 65536, 2
+ImGuiColorEditFlags_NoPicker, ImGuiColorEditFlags_NoSmallPreview = 4, 16
+ImGuiColorEditFlags_NoSidePreview, ImGuiColorEditFlags_NoLabel = 256, 128
+local picker
+local font = { IsGlyphInFont = function(_, code) return code == 0x2713 and frame.glyph end }
 local im = {
+    GetWindowDrawList = function() return draw end,
+    GetColorU32 = function(c) return c end,
     GetIO = function() return ioState end,
     IsWindowHovered = function(flags)
         assert(flags == ImGuiHoveredFlags_ChildWindows)
@@ -95,7 +129,7 @@ local im = {
     PushTextWrapPos = push, PopTextWrapPos = pop,
     PushStyleColor = push, PopStyleColor = pop, PushStyleVar = push, PopStyleVar = pop,
     PushID = function(key) id = key; push() end, PopID = function() id = nil; pop() end,
-    PushClipRect = push, PopClipRect = pop, PushFont = push, PopFont = pop, GetFont = noop,
+    PushClipRect = push, PopClipRect = pop, PushFont = push, PopFont = pop, GetFont = function() return font end,
     SetNextWindowPos = function(pos, _, pivot) top = pos[2] - pivot[2] * (frame.height or 100) end,
     GetWindowPos = function() return 30, top end,
     GetWindowHeight = function() return frame.height or 100 end,
@@ -110,8 +144,28 @@ local im = {
     SetNextItemWidth = noop, TextUnformatted = function(text)
         if frame.collect then table.insert(infoText, text) end
         if text == 'Buy oils' then labelX = cursorX end
-    end, TextColored = noop, SetKeyboardFocusHere = noop,
-    Checkbox = noop, SliderFloat = noop, SliderInt = noop, ColorEdit4 = noop,
+    end, TextColored = function(c, t)
+        if t == '\226\156\147' then frame.tick = c[2] > c[1] end
+    end, SetKeyboardFocusHere = noop,
+    Checkbox = function(label, value)
+        if frame.toggle == label then value[1] = not value[1]; return true end
+    end, SliderFloat = noop, SliderInt = function(label, value)
+        if frame.delay and label == 'Clear after' then value[1] = frame.delay; return true end
+    end, ColorEdit4 = noop,
+    BeginGroup = push, EndGroup = pop,
+    OpenPopup = function() picker = id end,
+    BeginPopup = function() return picker == id end,
+    ColorButton = function(label, color)
+        if label == '##preview' then return frame.openColor == id end
+        frame[label] = color
+        return frame.swatch == label
+    end,
+    ColorPicker4 = function(_, color)
+        if frame.paint then
+            for i = 1, 4 do color[i] = frame.paint[i] end
+            return true
+        end
+    end,
     IsItemClicked = function(button) return button == 1 and frame.right and id == frame.id end,
     IsItemHovered = noop, IsAnyItemActive = noop, IsMouseDown = function() return frame.drag end,
     IsMouseDragging = function() return frame.drag end,
@@ -217,11 +271,18 @@ render({ drag = true, id = 'task2' })
 render({ y = 1 })
 assert(cfg.tasks[1].id == 2)
 render({ click = '##task', id = 'task1' })
-assert(cfg.tasks[2].done)
+assert(cfg.auto_clear and cfg.clear_delay == 30)
+assert(cfg.tasks[2].done and cfg.tasks[2].clear_at == now + 30)
+assert(frame.strokes == 2 and frame.bar == 300 and not frame.sweep)
+render({ glyph = true })
+assert(frame.tick and not frame.strokes and frame.divider)
+cfg.group_done = false
 render()
+assert(not frame.divider)
+cfg.group_done = true
 assert(labelX == 6 + 4 * 7)
 render({ menu = 'Restore', id = 'task1' })
-assert(not cfg.tasks[2].done)
+assert(not cfg.tasks[2].done and not cfg.tasks[2].clear_at)
 render({ click = '##task', id = 'task1' })
 render({ click = '##task', id = 'task1' })
 assert(#cfg.tasks == 1)
@@ -235,6 +296,26 @@ assert(not table.concat(infoText, ' '):find('@6m30s'))
 assert(not command('/other') and command('/vl settings'))
 render()
 assert(not cfg.grow_up and top == 160)
+local function matches(a, b)
+    for i = 1, 4 do if a[i] ~= b[i] then return false end end
+    return true
+end
+local painted = { 0.25, 0.35, 0.45, 0.55 }
+local defaults = require('hud').defaultColors()
+local accent = cfg.colors.accent
+for _, key in ipairs({ 'task_bg', 'remaining', 'elapsed', 'divider', 'text' }) do
+    painted[4] = key == 'text' and 1 or 0.55
+    render({ openColor = key, paint = painted })
+    assert(matches(frame.Current, painted) and matches(frame.Original, defaults[key]))
+    picker = nil
+    render({ openColor = key, swatch = 'Default' })
+    assert(matches(cfg.colors[key], defaults[key]) and matches(frame.Original, painted))
+    render({ swatch = 'Original' })
+    assert(matches(cfg.colors[key], painted) and matches(frame.Default, defaults[key]))
+    render({ swatch = 'Default' })
+    assert(matches(cfg.colors[key], defaults[key]) and cfg.colors.accent == accent)
+    picker = nil
+end
 render({ direction = 'Up' })
 assert(cfg.grow_up and cfg.y == 260)
 render()
@@ -279,6 +360,7 @@ now = 1040
 render()
 assert(sounds == 1)
 command('/todo done 3')
+assert(tasks.find(cfg, 3).clear_at == now + 30)
 command('/todo clear completed')
 assert(#cfg.tasks == 2)
 local previous = cfg
@@ -344,7 +426,64 @@ local fish = previous.tasks[#previous.tasks]
 assert(fish.title == 'Fish' and fish.due == now + 15)
 command('/todo add Conflict @2m --timer 5m')
 assert(previous.tasks[#previous.tasks] == fish)
+-- Keep works even when the deadline passes with the popup open.
+cfg = previous
+switch(cfg)
+now = now + 0.25
+local key = 'task' .. fish.id
+render({ menu = 'Complete', id = key })
+assert(fish.clear_at == now + 30)
+now = now + 7.5
+render({ width = 400 })
+assert(frame.bar == 400 and frame.sweep == 100 and frame.remaining == 300)
+now = now + 7.5
+render()
+assert(frame.bar == 300 and frame.sweep == 150 and frame.remaining == 150)
+now = now + 15
+render({ menu = 'open', id = key })
+assert(frame.sweep == frame.bar and frame.bar == 300)
+assert(tasks.find(cfg, fish.id) == fish)
+render({ menu = 'Keep completed', id = key })
+assert(fish.done and not fish.clear_at and not frame.bar)
+command('/todo done ' .. fish.id)
+assert(not fish.clear_at)
+switch(cfg)
+render()
+assert(tasks.find(cfg, fish.id) == fish)
+command('/todo settings')
+render({ delay = 5 })
+assert(cfg.clear_delay == 5)
+command('/todo restore ' .. fish.id)
+command('/todo done ' .. fish.id)
+assert(fish.clear_at == now + 5)
+render({ toggle = 'Auto-clear completed tasks' })
+assert(not cfg.auto_clear and not fish.clear_at)
+command('/todo restore ' .. fish.id)
+command('/todo done ' .. fish.id)
+assert(fish.done and not fish.clear_at)
+render({ toggle = 'Auto-clear completed tasks' })
+assert(cfg.auto_clear and not fish.clear_at)
+command('/todo done ' .. respawn.id)
+command('/todo hide')
+switch(cfg)
+now = now + 4.99
+render()
+assert(tasks.find(cfg, respawn.id))
+now = now + 0.02
+render()
+assert(not tasks.find(cfg, respawn.id) and tasks.find(cfg, fish.id))
 events.unload()
 assert(not ioState.MouseDrawCursor)
 assert(saves > 0)
-report('VanaList task, timer, command, HUD and character-switch tests passed.')
+local mixed = { tasks = {
+    { id = 1, done = true }, -- legacy
+    { id = 2, done = true, clear_at = now },
+    { id = 3, done = true, clear_at = now },
+    { id = 4, done = true, clear_at = now },
+    { id = 5, done = true, clear_at = now + 10 },
+} }
+local changed, nextClear = tasks.clearExpired(mixed, now, nil, 2, 3)
+assert(changed and nextClear == now and #mixed.tasks == 4)
+changed, nextClear = tasks.clearExpired(mixed, now)
+assert(changed and nextClear == now + 10 and #mixed.tasks == 2 and mixed.tasks[1].id == 1)
+report('VanaList task, auto-clear, timer, command, HUD and character-switch tests passed.')

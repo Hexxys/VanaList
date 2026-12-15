@@ -1,3 +1,4 @@
+local gettime = require('socket').gettime
 local tasks = require('tasks')
 local commands = {}
 
@@ -53,7 +54,7 @@ function commands.handle(e, cfg, ui, save, message, loggedIn)
         if cmd == 'delete' then
             tasks.remove(cfg, task.id)
         else
-            task.done = cmd == 'done'
+            tasks.setDone(cfg, task, cmd == 'done', gettime())
         end
     elseif cmd == 'show' or cmd == 'expand' then
         cfg.visible, cfg.collapsed = true, false

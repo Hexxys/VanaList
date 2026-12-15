@@ -119,12 +119,16 @@ end
 
 local function context(ui, cfg, task, save)
     -- The popup is outside the HUD's child-window hover tree.
-    if im.IsItemClicked(1) then ui.contextOpen = true end
+    if im.IsItemClicked(1) then ui.contextId = task.id end
     if not im.BeginPopupContextItem('actions') then return end
-    ui.contextOpen = true
+    ui.contextId = task.id
     if im.MenuItem('Edit / timer') then edit(ui, task) end
     if im.MenuItem(task.done and 'Restore' or 'Complete') then
-        task.done = not task.done
+        tasks.setDone(cfg, task, not task.done, ui.now)
+        save()
+    end
+    if task.clear_at and im.MenuItem('Keep completed') then
+        tasks.keep(task)
         save()
     end
     im.Separator()
@@ -143,6 +147,43 @@ local function countdown(ui, task, cfg, now)
     elseif left <= cfg.warning then color = cfg.colors.warning end
     if not ui.times[task.id] then ui.times[task.id] = tasks.remaining(left) end
     return ui.times[task.id], color
+end
+
+local green = { 0.43, 0.86, 0.55, 1 }
+local rowRadius = 4
+local tick = '\226\156\147' -- U+2713
+
+local function completion(task, now, x, y, w, height, colors)
+    local draw = im.GetWindowDrawList()
+    if task.clear_at then
+        local elapsed = math.max(0, math.min(1, 1 - (task.clear_at - now) / task.clear_span))
+        local first, last = { x, y }, { x + w, y + height }
+        local edge = x + w * elapsed
+        -- Separate clips keep the two translucent colors from tinting each other.
+        if elapsed < 1 then
+            draw:PushClipRect({ edge, y }, last, true)
+            draw:AddRectFilled(first, last, im.GetColorU32(colors.remaining), rowRadius)
+            draw:PopClipRect()
+        end
+        if elapsed > 0 then
+            draw:PushClipRect(first, { edge, y + height }, true)
+            draw:AddRectFilled(first, last, im.GetColorU32(colors.elapsed), rowRadius)
+            draw:PopClipRect()
+        end
+    end
+    local center = x + 6 + im.CalcTextSize('[ ]') / 2
+    local size = im.GetTextLineHeight()
+    local font = im.GetFont()
+    if font and font.IsGlyphInFont and font:IsGlyphInFont(0x2713) then
+        im.SetCursorScreenPos({ center - im.CalcTextSize(tick) / 2, y + (height - size) / 2 })
+        im.TextColored(green, tick)
+    else
+        -- Some custom fonts only cover ASCII.
+        local middle, color = y + height / 2, im.GetColorU32(green)
+        local bend = { center - size * 0.1, middle + size * 0.25 }
+        draw:AddLine({ center - size * 0.35, middle }, bend, color, size * 0.14)
+        draw:AddLine(bend, { center + size * 0.37, middle - size * 0.3 }, color, size * 0.14)
+    end
 end
 
 -- Overlay unformatted user text on a stable button ID. Titles containing
@@ -167,16 +208,19 @@ local function row(ui, cfg, task, save, now, height, hovered)
     if ui.reveal == task.id then im.SetScrollHereY(0.5); ui.reveal = nil end
     context(ui, cfg, task, save)
     if clicked and not ui.drag then
-        if task.done then tasks.remove(cfg, task.id) else task.done = true end
+        if task.done then tasks.remove(cfg, task.id) else tasks.setDone(cfg, task, true, ui.now) end
         save()
     end
     local timer, color = countdown(ui, task, cfg, now)
     local timerWidth = timer and (im.CalcTextSize(timer) + 10) or 0
     local top = y + (height - im.GetTextLineHeight()) / 2
-    local marker = task.done and '[x]' or '[ ]'
-    local labelX = x + 6 + im.CalcTextSize(marker .. ' ')
-    im.SetCursorScreenPos({ x + 6, top })
-    im.TextColored(task.done and colors.muted or colors.accent, marker)
+    local labelX = x + 6 + im.CalcTextSize('[ ] ')
+    if task.done then
+        completion(task, ui.now, x, y, w, height, colors)
+    else
+        im.SetCursorScreenPos({ x + 6, top })
+        im.TextColored(colors.accent, '[ ]')
+    end
     im.SetCursorScreenPos({ labelX, top })
     im.PushClipRect({ labelX, y }, { x + w - timerWidth - 5, y + height }, true)
     im.PushStyleColor(ImGuiCol_Text, task.done and colors.muted or colors.text)
@@ -216,11 +260,19 @@ local function list(ui, cfg, save, now)
             im.AlignTextToFramePadding()
             im.TextColored(cfg.colors.muted, 'No tasks yet. Type one below.')
         end
+        local bg = cfg.colors.task_bg
+        im.PushStyleColor(ImGuiCol_Button, bg)
+        im.PushStyleColor(ImGuiCol_ButtonHovered, { bg[1], bg[2], bg[3], math.min(1, bg[4] + 0.12) })
+        im.PushStyleColor(ImGuiCol_ButtonActive, { bg[1], bg[2], bg[3], math.min(1, bg[4] + 0.22) })
         for i, task in ipairs(rows) do
             local ry = y + (i - 1) * (h + 4)
+            if cfg.group_done and ui.active > 0 and i == ui.active + 1 then
+                im.GetWindowDrawList():AddLine({ x, ry - 2 }, { x + width, ry - 2 }, im.GetColorU32(cfg.colors.divider), 2)
+            end
             local hovered = mx >= x and mx < x + width and my >= ry and my < ry + h + 4
             if row(ui, cfg, task, save, now, h, hovered) then target = task.id end
         end
+        im.PopStyleColor(3)
         if ui.drag and im.IsMouseDown(0) then
             if my < top then im.SetScrollY(math.max(0, im.GetScrollY() - 4))
             elseif my > bottom then im.SetScrollY(math.min(im.GetScrollMaxY(), im.GetScrollY() + 4)) end
@@ -242,9 +294,9 @@ function hud.releaseCursor(ui)
 end
 
 local function updateCursor(ui)
-    local request = ui.enterSubmitted or ui.contextOpen
+    local request = ui.enterSubmitted or ui.contextId
     if not (request or ui.ownsCursor) then return end
-    if not ui.contextOpen and not im.IsWindowHovered(ImGuiHoveredFlags_ChildWindows) then
+    if not ui.contextId and not im.IsWindowHovered(ImGuiHoveredFlags_ChildWindows) then
         hud.releaseCursor(ui)
     elseif request and not im.GetIO().MouseDrawCursor then
         im.GetIO().MouseDrawCursor = true
@@ -255,7 +307,7 @@ end
 function hud.release(ui, save)
     hud.releaseCursor(ui)
     if ui.moving then ui.moving = nil; save() end
-    ui.drag, ui.typing = nil, false
+    ui.drag, ui.typing, ui.contextId = nil, false, nil
     ui.pendingEnter, ui.captureEnter = nil, false
 end
 
@@ -308,6 +360,7 @@ local infoPages = {
     },
     { 'Controls',
         { 'Add or cancel', 'Press Enter to save or Escape to cancel. Click + for timer and alert options.' },
+        { 'Auto-clear', 'The row darkens from left to right until the task clears. Right-click and choose Keep completed to stop it. Set the delay for new completions in Options > Display.' },
         { 'Complete or delete', 'Click once to complete. Clicking a completed task deletes it. Right-click to restore, edit or delete.' },
         { 'Reorder', 'Drag the :: handle. With completed tasks last, move tasks within their group.' },
         { 'Position', 'Drag the title to move the list. Use Options > Display to lock it or change the expansion direction. The header button collapses or expands the list.' },
@@ -351,7 +404,7 @@ local function refresh(ui, cfg)
 end
 
 function hud.render(ui, cfg, save, now)
-    ui.contextOpen = false
+    ui.contextId = nil
     if ui.second ~= now or not ui.rows then ui.second, ui.times = now, {} end
     local c = cfg.colors
     local bg, tint = c.background, c.accent
@@ -366,7 +419,7 @@ function hud.render(ui, cfg, save, now)
     im.PushStyleColor(ImGuiCol_CheckMark, tint)
     im.PushStyleVar(ImGuiStyleVar_WindowPadding, { cfg.padding, cfg.padding })
     im.PushStyleVar(ImGuiStyleVar_WindowRounding, 8)
-    im.PushStyleVar(ImGuiStyleVar_FrameRounding, 4)
+    im.PushStyleVar(ImGuiStyleVar_FrameRounding, rowRadius)
     im.PushStyleVar(ImGuiStyleVar_ItemSpacing, { 6, 4 })
     im.PushStyleVar(ImGuiStyleVar_FramePadding, { 5, 5 })
     -- Save the fixed edge, letting ImGui apply the current auto-sized height.
@@ -386,7 +439,7 @@ function hud.render(ui, cfg, save, now)
         refresh(ui, cfg)
         header(ui, cfg, save)
         if cfg.collapsed then
-            ui.drag, ui.typing = nil, false
+            ui.drag, ui.typing, ui.contextId = nil, false, nil
             ui.pendingEnter, ui.captureEnter = nil, false
         else
             refresh(ui, cfg)
@@ -424,10 +477,69 @@ local function slider(ui, cfg, key, label, low, high, format, fractional)
     end
 end
 
+-- Keep the factory values outside the mutable per-character settings.
 local palette = {
-    { 'background', 'Background' }, { 'text', 'Tasks' }, { 'accent', 'Accent' },
-    { 'muted', 'Completed' }, { 'warning', 'Warning' }, { 'due', 'Overdue' },
+    { 'background', 'Background', { 0.045, 0.067, 0.105, 1 } },
+    { 'text', 'Tasks', { 0.92, 0.95, 0.99, 1 } },
+    { 'accent', 'Accent', { 0.45, 0.89, 0.79, 1 } },
+    { 'muted', 'Completed', { 0.56, 0.62, 0.70, 1 } },
+    { 'warning', 'Warning', { 1, 0.79, 0.37, 1 } },
+    { 'due', 'Overdue', { 1, 0.43, 0.42, 1 } },
+    { 'task_bg', 'Task background', { 0.45, 0.89, 0.79, 0.08 }, true },
+    { 'remaining', 'Time remaining', { 0.58, 0.60, 0.63, 0.32 }, true },
+    { 'elapsed', 'Time elapsed', { 0.064, 0.075, 0.09, 0.898 }, true },
+    { 'divider', 'Divider', { 0.72, 0.79, 0.86, 0.58 }, true },
 }
+
+local function copyColor(c)
+    return T{ c[1], c[2], c[3], c[4] }
+end
+
+function hud.defaultColors()
+    local colors = T{}
+    for _, entry in ipairs(palette) do colors[entry[1]] = copyColor(entry[3]) end
+    return colors
+end
+
+local function swatch(label, color, flags)
+    im.BeginGroup()
+    im.TextUnformatted(label)
+    local clicked = im.ColorButton(label, color, flags, { 88, 28 })
+    im.EndGroup()
+    return clicked
+end
+
+local function editColor(ui, colors, entry)
+    local key, label, default, alpha = unpack(entry)
+    local flags = alpha and ImGuiColorEditFlags_AlphaBar or ImGuiColorEditFlags_NoAlpha
+    -- Ashita may share newly merged settings with its defaults. Replace on edit.
+    local value = copyColor(colors[key])
+    im.PushID(key)
+    if im.ColorButton('##preview', value, flags) then
+        ui.original = copyColor(value)
+        im.OpenPopup('picker')
+    end
+    im.SameLine()
+    im.SetNextItemWidth(175)
+    local changed = im.ColorEdit4(label, value, bit.bor(flags, ImGuiColorEditFlags_NoPicker,
+        ImGuiColorEditFlags_NoSmallPreview))
+    if im.BeginPopup('picker') then
+        im.TextUnformatted(label)
+        im.SetNextItemWidth(280)
+        if im.ColorPicker4('##picker', value, bit.bor(flags, ImGuiColorEditFlags_NoSidePreview,
+            ImGuiColorEditFlags_NoLabel, ImGuiColorEditFlags_NoSmallPreview)) then
+            changed = true
+        end
+        swatch('Current', value, flags)
+        im.SameLine()
+        if swatch('Original', ui.original, flags) then value, changed = copyColor(ui.original), true end
+        im.SameLine()
+        if swatch('Default', default, flags) then value, changed = copyColor(default), true end
+        im.EndPopup()
+    end
+    if changed then colors[key], ui.modified = value, true end
+    im.PopID()
+end
 
 function hud.settings(ui, cfg, save)
     if not ui.options[1] then return end
@@ -438,6 +550,15 @@ function hud.settings(ui, cfg, save)
                 check(cfg, 'visible', 'Show list', save)
                 check(cfg, 'locked', 'Lock position', save)
                 check(cfg, 'group_done', 'Completed tasks last', save)
+                check(cfg, 'auto_clear', 'Auto-clear completed tasks', function()
+                    if not cfg.auto_clear then
+                        for _, task in ipairs(cfg.tasks) do tasks.keep(task) end
+                    end
+                    save()
+                end)
+                if cfg.auto_clear then
+                    slider(ui, cfg, 'clear_delay', 'Clear after', 1, 300, '%d seconds')
+                end
                 im.SetNextItemWidth(175)
                 if im.BeginCombo('Expand list', cfg.grow_up and 'Up' or 'Down') then
                     for _, direction in ipairs({ 'Down', 'Up' }) do
@@ -466,11 +587,7 @@ function hud.settings(ui, cfg, save)
                 im.EndTabItem()
             end
             if im.BeginTabItem('Colors') then
-                for _, item in ipairs(palette) do
-                    if im.ColorEdit4(item[2], cfg.colors[item[1]], ImGuiColorEditFlags_NoAlpha) then
-                        ui.modified = true
-                    end
-                end
+                for _, entry in ipairs(palette) do editColor(ui, cfg.colors, entry) end
                 im.EndTabItem()
             end
             if im.BeginTabItem('Timers') then
