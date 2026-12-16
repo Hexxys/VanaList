@@ -143,7 +143,10 @@ local im = {
     GetWindowPos = function() return 30, top end,
     GetWindowHeight = function() return frame.height or 100 end,
     SetWindowPos = function(pos) top = pos[2] end,
-    BeginCombo = yes, Selectable = function(label) return frame.direction == label end, EndCombo = noop,
+    BeginCombo = yes, Selectable = function(label)
+        if label:match('%[%d+%]$') then frame.suggestion = label end
+        return frame.direction == label
+    end, EndCombo = noop,
     SetNextWindowSize = noop, SetNextWindowSizeConstraints = noop,
     GetFrameHeight = function() return 20 end, GetContentRegionAvail = function() return frame.width or 300, 200 end,
     GetTextLineHeight = function() return 14 end, GetFontSize = function() return 14 end,
@@ -192,6 +195,7 @@ local im = {
         if label == '##title' then assert(hint == 'Add a task...' or hint == 'Edit task') end
         item = label
         if frame[label] then buf[1] = frame[label] end
+        if label == '##title' then frame.draft = buf[1] end
         return frame.enter == label
     end,
     IsKeyDown = function(code) return frame.held == code end,
@@ -535,6 +539,7 @@ local practice=cfg.tasks[#cfg.tasks]
 assert(practice.tracker=='synth' and practice.goal==2 and practice.autoFinish)
 local oldCore=AshitaCore
 AshitaCore={GetMemoryManager=function() return {
+    GetInventory=function() return {GetContainerCountMax=function() return 0 end} end,
     GetParty=function() return {GetMemberTargetIndex=function() return 9 end} end,
     GetPlayer=function() return nil end, GetEntity=function() return nil end,
 } end}
@@ -557,7 +562,10 @@ assert(practice.done and practice.progress==2 and practice.clear_at and cfg.hist
 local again=tasks.recover(cfg,cfg.history[1],true,now)
 assert(again.progress==0 and again.autoFinish and again.tracker=='synth')
 AshitaCore.GetResourceManager=function() return {
-    GetItemById=function(_,id) if id==123 then return {Id=id,Name={'Silk Thread'}} end end
+    GetItemById=function(_,id)
+        if id==123 then return {Id=id,Name={'Silk Thread'}} end
+        if id==200 then return {Id=id,Name={'Gun of Trials'}} end
+    end
 } end
 local countBefore=#cfg.tasks
 render({click='+##timer', ['##title']='Find silk', toggle='Counter'})
@@ -568,6 +576,28 @@ render({direction='Silk Thread  [123]'})
 render({click='Add'})
 local picked=cfg.tasks[#cfg.tasks]
 assert(#cfg.tasks==countBefore+1 and picked.subject=='123' and picked.tracker=='obtain')
+-- Main-input shorthand shares the picker but must preserve the rest of the draft.
+for _,case in ipairs({
+    {'wsp','Gun','Gun of Trials  [200]','200'},
+    {'CRAFT','silK_th','Silk Thread  [123]','123'},
+    {'obtain','12','Silk Thread  [123]','123'},
+}) do
+    local before=#cfg.tasks
+    local prefix='Trials 0/300 @'..case[1]..':'
+    render({['##title']=prefix..case[2],typing='##title'})
+    assert(frame.suggestion==case[3])
+    render({direction=case[3]})
+    render({})
+    assert(frame.draft==prefix..case[4]..' ' and not frame.suggestion and #cfg.tasks==before)
+    render({enter='##title'})
+    local saved=cfg.tasks[#cfg.tasks]
+    assert(#cfg.tasks==before+1 and saved.title=='Trials' and saved.goal==300)
+    assert(saved.tracker==case[1]:lower() and saved.subject==case[4])
+end
+for _,text in ipairs({'@kill:Gun','Look@wsp:Gun','@wsp:Gun ','@wsp:Gun @complete','@wsp:','@synth:Gun'}) do
+    render({['##title']=text,typing='##title'})
+    assert(not frame.suggestion and frame.draft==text)
+end
 AshitaCore=oldCore
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy

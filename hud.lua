@@ -30,19 +30,32 @@ local function choose(label, options, selected)
     return selected
 end
 
-local function itemMatches(ui, d)
-    local text = d.subject[1]
+-- Scope the contrast changes to checkboxes, including the Settings tabs.
+local function checkbox(label, value)
+    im.PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1)
+    im.PushStyleColor(ImGuiCol_Border, {0.64, 0.73, 0.82, 0.85})
+    im.PushStyleColor(ImGuiCol_FrameBg, {0.16, 0.21, 0.28, 0.96})
+    im.PushStyleColor(ImGuiCol_FrameBgHovered, {0.24, 0.34, 0.44, 1})
+    im.PushStyleColor(ImGuiCol_FrameBgActive, {0.29, 0.41, 0.52, 1})
+    local changed = im.Checkbox(label, value)
+    im.PopStyleColor(4)
+    im.PopStyleVar()
+    return changed
+end
+
+local function itemMatches(id, text, preview)
+    local picked
     if text == '' then return end
-    local matches, busy = items.search(text)
-    if matches[1] and matches[1].id == text and not im.IsItemActive() then
+    local matches, busy = items.search(text, id)
+    if preview and matches[1] and matches[1].id == text then
         im.TextUnformatted(matches[1].name)
         return
     end
     if #matches > 0 then
-        if im.BeginChild('##itemMatches', {0, im.GetFrameHeight() * math.min(4,#matches)}, 0) then
+        if im.BeginChild(id, {0, im.GetFrameHeight() * math.min(4,#matches)}, 0) then
             for _, row in ipairs(matches) do
                 if im.Selectable(row.name .. '  [' .. row.id .. ']', false) then
-                    d.subject[1], ui.error = row.id, nil
+                    picked = row.id
                 end
             end
         end
@@ -50,14 +63,31 @@ local function itemMatches(ui, d)
     end
     if busy then im.TextUnformatted('Indexing items...')
     elseif #matches == 0 then im.TextUnformatted('No matching items.') end
+    return picked
+end
+
+-- Only complete the last token. A space dismisses results without committing a task.
+local function titleMatches(ui)
+    local title = ui.title[1]
+    local token = title:match('%S+$')
+    if not token or token:sub(1,1) ~= '@' then return end
+    local key, kind, subject = rules.token(token)
+    if key ~= 'tracker' or not subject or
+        (kind ~= 'craft' and kind ~= 'obtain' and kind ~= 'wsp') then return end
+    local picked = itemMatches('##titleMatches', subject, false)
+    if not picked then return end
+    local prefix = title:sub(1, #title - #token + #kind + 2)
+    if #prefix + #picked > 500 then ui.error = 'The task is too long.'; return end
+    ui.title[1] = prefix .. picked .. ' '
+    ui.revision, ui.focus, ui.error = ui.revision + 1, true, nil
 end
 
 local function counterInputs(ui)
     local d = ui.counter
-    im.Checkbox('Counter', d.enabled)
+    checkbox('Counter', d.enabled)
     if not d.enabled[1] then return false end
     im.SameLine()
-    im.Checkbox('Auto-increment', d.automatic)
+    checkbox('Auto-increment', d.automatic)
     im.SetNextItemWidth(-1)
     local enter = im.InputTextWithHint('##progress', 'Current/goal, e.g. 0/12', d.progress, 16,
         ImGuiInputTextFlags_EnterReturnsTrue)
@@ -73,7 +103,10 @@ local function counterInputs(ui)
             end
             ui.typing = ui.typing or im.IsItemActive()
             if previous ~= d.subject[1] then ui.error = nil end
-            if d.kind ~= 'kill' then itemMatches(ui, d) end
+            if d.kind ~= 'kill' then
+                local picked = itemMatches('##itemMatches', d.subject[1], not im.IsItemActive())
+                if picked then d.subject[1], ui.error = picked, nil end
+            end
             if d.kind == 'wsp' then
                 im.TextUnformatted('Estimate only. Check XP eligibility.')
                 local inv = AshitaCore:GetMemoryManager():GetInventory()
@@ -82,10 +115,10 @@ local function counterInputs(ui)
                 if main and ranged then im.SameLine() end
                 if ranged and im.SmallButton('Use range') then d.subject[1] = tostring(ranged) end
             elseif d.kind == 'kill' then d.credit = choose('##credit', rules.scopes, d.credit)
-            else im.Checkbox('Count batches instead of units', d.events) end
+            else checkbox('Count batches instead of units', d.events) end
         end
     end
-    im.Checkbox('Complete at goal', d.finish)
+    checkbox('Complete at goal', d.finish)
     return enter
 end
 
@@ -190,8 +223,10 @@ local function input(ui, cfg, save, now)
     if ui.focus then im.SetKeyboardFocusHere(0); ui.focus = false end
     local h = im.GetFrameHeight()
     im.SetNextItemWidth(-h - 6)
+    local previousTitle = ui.title[1]
     local enter = im.InputTextWithHint('##title', ui.edit and 'Edit task' or 'Add a task...', ui.title, 513,
         ImGuiInputTextFlags_EnterReturnsTrue)
+    if previousTitle ~= ui.title[1] then ui.error = nil end
     ui.enterSubmitted = enter
     ui.typing = im.IsItemActive()
     im.SameLine(0, 6)
@@ -200,7 +235,21 @@ local function input(ui, cfg, save, now)
         if ui.more then cancel = true else ui.more = true end
     end
     hint(ui.more and 'Cancel' or 'Timer, counter and notification options')
+    titleMatches(ui)
     if ui.more then
+        im.SetNextItemWidth(-1)
+        if im.BeginCombo('##shortcuts', 'Insert shortcut...') then
+            local ctx = schedule.context(now)
+            if ctx.job and im.Selectable('Current job   ' .. ctx.job) then addShortcut(ui, '@job:' .. ctx.job) end
+            if ctx.zoneId and im.Selectable('Current zone   ' .. ctx.zone) then addShortcut(ui, '@zone:' .. ctx.zoneId) end
+            for _, entry in ipairs(shortcuts) do
+                local hours = schedule.periods[entry[2]]
+                local label = entry[1] .. '   ' .. entry[2] .. (hours and '   ' .. hours or '')
+                if im.Selectable(label) then addShortcut(ui, entry[2]) end
+            end
+            im.EndCombo()
+        end
+        im.Separator()
         local current = ui.edit and tasks.find(cfg, ui.edit)
         if current and current.due > 0 then
             if ui.removeTimer then
@@ -218,24 +267,18 @@ local function input(ui, cfg, save, now)
             enter, ui.enterSubmitted = true, true
         end
         ui.typing = ui.typing or im.IsItemActive()
-        im.SetNextItemWidth(-1)
-        if im.BeginCombo('##shortcuts', 'Insert shortcut...') then
-            local ctx = schedule.context(now)
-            if ctx.job and im.Selectable('Current job   ' .. ctx.job) then addShortcut(ui, '@job:' .. ctx.job) end
-            if ctx.zoneId and im.Selectable('Current zone   ' .. ctx.zone) then addShortcut(ui, '@zone:' .. ctx.zoneId) end
-            for _, entry in ipairs(shortcuts) do
-                local hours = schedule.periods[entry[2]]
-                local label = entry[1] .. '   ' .. entry[2] .. (hours and '   ' .. hours or '')
-                if im.Selectable(label) then addShortcut(ui, entry[2]) end
-            end
-            im.EndCombo()
-        end
-        if counterInputs(ui) then enter, ui.enterSubmitted = true, true end
-        im.Checkbox('Chat', ui.chat)
+        checkbox('Chat', ui.chat)
         im.SameLine()
-        im.Checkbox('Sound', ui.sound)
+        checkbox('Sound', ui.sound)
+        im.Separator()
+        if counterInputs(ui) then enter, ui.enterSubmitted = true, true end
+        im.Separator()
+        local tint = cfg.colors.accent
+        im.PushStyleColor(ImGuiCol_Button, {tint[1], tint[2], tint[3], 0.25})
+        im.PushStyleColor(ImGuiCol_ButtonHovered, {tint[1], tint[2], tint[3], 0.36})
         local width = im.GetContentRegionAvail()
         if im.Button(ui.edit and 'Save' or 'Add', { (width - 6) / 2, h }) then enter = true end
+        im.PopStyleColor(2)
         im.SameLine(0, 6)
         if im.Button('Cancel', { -1, h }) then cancel = true end
     end
@@ -572,7 +615,7 @@ local infoPages = {
         { 'Automatic counters', 'Use + > Counter > Auto-increment, or add a shortcut after a counter. Add @complete to finish at the goal. Otherwise click once more. Right-click to adjust manually.' },
         { 'Defeats', 'Crabs 0/20 @kill:Robber_Crab @credit:party\n@kill counts any monster. Credit options are self, pet (you and your pet), party or alliance.' },
         { 'Synthesis', 'Practice 0/25 @synth\nUse @synth:success, @synth:hq or @synth:failure to filter attempts. Success includes HQ.' },
-        { 'Items', 'Make ingots 0/36 @craft:Iron_Ingot\nFarm silk 0/12 @obtain:Silk_Thread\nType part of an item name in the auto-increment filter and click a match to use its ID.\nCount units by default. Add @count:events for batches. Inventory gains include purchases and trades.' },
+        { 'Items', 'Make ingots 0/36 @craft:Iron_Ingot\nFarm silk 0/12 @obtain:Silk_Thread\nType part of a name after @craft:, @obtain: or @wsp: or in the item filter. Click a match to insert its ID.\nCount units by default. Add @count:events for batches. Inventory gains include purchases and trades.' },
         { 'WS points (estimated)', 'Trials 0/300 @wsp:Gun_of_Trials\nA landed WS adds 1. Closing a level 1, 2 or 3 skillchain gives 2, 3 or 5 total. Use the current main or ranged item to filter. Check XP eligibility and enter previous points yourself.' },
     },
     { 'Calendar',
@@ -683,7 +726,7 @@ end
 
 local function check(cfg, key, label, save)
     local value = { cfg[key] }
-    if im.Checkbox(label, value) then
+    if checkbox(label, value) then
         cfg[key] = value[1]
         save()
     end

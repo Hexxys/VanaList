@@ -60,6 +60,8 @@ Open **+ > Counter**, enter your current progress and goal, then check **Auto-in
 
 Names are case-insensitive exact matches. Use underscores for spaces. Item filters also accept numeric item IDs. VanaList checks names and IDs against the local Ashita item data when you add or edit a task. This confirms the item exists. Trial and recipe eligibility are separate checks left to the player.
 
+In the main input, try typing `Trials 0/300 @wsp:Gun`. Click a match to replace the partial name with its ID, then keep typing or press Enter to save. Suggestions work on the final word for `@craft:`, `@obtain:` and `@wsp:`. Use underscores for spaces in names. A space ends the lookup.
+
 In **+** > **Counter** > **Auto-increment**, select Crafted item, Item obtained or WS points. Type part of a name or the start of an ID to see up to 12 matches. Click a result to use its ID, especially for duplicate names. Leave the filter blank to count any item. The first lookup builds a local index over several frames. If a log name isn't recognized immediately, retry after indexing or use its ID.
 
 For kills, choose `@credit:self`, `@credit:pet` (default), `@credit:party` or `@credit:alliance`. Each scope includes the previous ones. Only observed defeat messages with a recognized actor and monster count. Indirect deaths or pets that disappear immediately can be missed.

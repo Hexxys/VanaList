@@ -1,7 +1,7 @@
 -- Client resources are shared across characters. Keep plain strings, never SDK pointers.
 local items = {}
 local rows, names, cursor, started = {}, {}, 1, false
-local query, results, checked
+local searches = {}
 local limit = 65534
 
 local function normalize(s)
@@ -72,12 +72,18 @@ local function rank(row, key)
 end
 
 -- Reuse the last search, checking only newly indexed items between keystrokes.
-function items.search(text)
+function items.search(text, field)
+    field = field or 'default'
     local key = normalize(text)
-    if key ~= query then query, results, checked = key, {}, 0 end
+    local cache = searches[field]
+    if not cache or cache.query ~= key then
+        cache = {query=key, results={}, checked=0}
+        searches[field] = cache
+    end
+    local results = cache.results
     if key == '' then return results, false end
     started = true
-    for i = checked + 1, #rows do
+    for i = cache.checked + 1, #rows do
         local row = rows[i]
         local priority = rank(row,key)
         if priority and (#results < 12 or priority < results[12].priority) then
@@ -87,7 +93,7 @@ function items.search(text)
             results[13] = nil
         end
     end
-    checked = #rows
+    cache.checked = #rows
     return results, cursor <= limit
 end
 
