@@ -88,6 +88,11 @@ ImGuiKey_Enter, ImGuiKey_KeypadEnter = 525, 627
 local ioState = { MouseDrawCursor = false }
 ImGuiHoveredFlags_ChildWindows = 1
 local draw = {}
+function draw:AddRect(a,b,color,radius,flags,thickness)
+    assert(a[1]==5 and b[1]==200 and radius==4 and flags==0 and thickness==1)
+    frame.edges = frame.edges or {}
+    frame.edges[item] = color
+end
 function draw:AddLine(a, b, color, thickness)
     if a[2] == b[2] then
         assert(thickness == 2 and color[4] >= 0.5)
@@ -127,6 +132,7 @@ local picker
 local font = { IsGlyphInFont = function(_, code) return code == 0x2713 and frame.glyph end }
 local im = {
     GetWindowDrawList = function() return draw end,
+    GetItemRectMin = function() return 5, 10 end, GetItemRectMax = function() return 200, 30 end,
     GetColorU32 = function(c) return c end,
     GetIO = function() return ioState end,
     IsWindowHovered = function(flags)
@@ -240,7 +246,10 @@ end
 render()
 assert(poll(0x1C, true) == 128 and poll(0x9C, true) == 128)
 assert(not key(0x1C, true) and not key(0x1C, false))
+render({})
+assert(frame.edges['##title'][2] > cfg.colors.background[2])
 render({ typing = '##title', ['##title'] = 'cancel' })
+assert(frame.edges['##title'] == cfg.colors.accent)
 render({ escape = true })
 assert(captures == 1 and #cfg.tasks == 0)
 render({ typing = '##title' })
@@ -267,6 +276,7 @@ assert(not ioState.MouseDrawCursor)
 assert(labelX == 6 + 4 * 7) -- left inset, three marker characters and a space
 render({ click = '+##timer', ['##title'] = 'Dynamis' })
 render({ typing = '##duration' })
+assert(frame.edges['##duration'] == cfg.colors.accent and frame.edges['##title'] ~= cfg.colors.accent)
 ioState.MouseDrawCursor = true -- Another addon enabled it first.
 render({ ['##duration'] = '2h', enter = '##duration', hovered = true })
 assert(poll(0x9C, true, 128) == 128)

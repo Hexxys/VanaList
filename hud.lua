@@ -7,6 +7,33 @@ local W = require('wsp')
 local items = require('itemlookup')
 local hud = {}
 
+local rowRadius = 4
+
+-- Derive field surfaces from the active palette so custom themes stay coherent.
+local function mix(a, b, t)
+    return {a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t, a[3] + (b[3]-a[3])*t, 1}
+end
+
+local function textField(colors, id, hint, buffer, size)
+    local primary = id == '##title'
+    local bg, ink = colors.background, colors.text
+    local fill = mix(bg, ink, primary and 0.14 or 0.09)
+    local edge = mix(bg, ink, primary and 0.42 or 0.26)
+    im.PushStyleColor(ImGuiCol_FrameBg, fill)
+    im.PushStyleColor(ImGuiCol_TextDisabled, mix(bg, ink, 0.74))
+    local submitted = im.InputTextWithHint(id, hint, buffer, size, ImGuiInputTextFlags_EnterReturnsTrue)
+    im.PopStyleColor(2)
+    if im.IsItemActive() then
+        edge = colors.accent
+    elseif im.IsItemHovered() then
+        edge = mix(edge, colors.accent, 0.50)
+    end
+    local x, y = im.GetItemRectMin()
+    local right, bottom = im.GetItemRectMax()
+    im.GetWindowDrawList():AddRect({x,y}, {right,bottom}, im.GetColorU32(edge), rowRadius, 0, 1)
+    return submitted
+end
+
 local function counterDraft(t)
     t = t or {}
     return {
@@ -105,7 +132,7 @@ local function editorLayout(cfg)
     return label, width >= pair + (inline and column or 0)
 end
 
-local function counterInputs(ui, label, paired)
+local function counterInputs(ui, label, paired, colors)
     local d = ui.counter
     label('Counter')
     checkbox('Enabled', d.enabled)
@@ -114,8 +141,7 @@ local function counterInputs(ui, label, paired)
     checkbox('Auto-increment', d.automatic)
     label('Progress')
     im.SetNextItemWidth(-1)
-    local enter = im.InputTextWithHint('##progress', 'Current/goal, e.g. 0/12', d.progress, 16,
-        ImGuiInputTextFlags_EnterReturnsTrue)
+    local enter = textField(colors, '##progress', 'Current/goal, e.g. 0/12', d.progress, 16)
     ui.typing = ui.typing or im.IsItemActive()
     if d.automatic[1] then
         label('Event')
@@ -125,7 +151,7 @@ local function counterInputs(ui, label, paired)
             im.SetNextItemWidth(-1)
             local hintText = d.kind == 'kill' and 'Any monster' or 'Any item (name or ID)'
             local previous = d.subject[1]
-            if im.InputTextWithHint('##subject', hintText, d.subject, 100, ImGuiInputTextFlags_EnterReturnsTrue) then
+            if textField(colors, '##subject', hintText, d.subject, 100) then
                 enter = true
             end
             ui.typing = ui.typing or im.IsItemActive()
@@ -264,8 +290,7 @@ local function input(ui, cfg, save, now)
     local h = im.GetFrameHeight()
     im.SetNextItemWidth(-h - 6)
     local previousTitle = ui.title[1]
-    local enter = im.InputTextWithHint('##title', ui.edit and 'Edit task' or 'Add a task...', ui.title, 513,
-        ImGuiInputTextFlags_EnterReturnsTrue)
+    local enter = textField(cfg.colors, '##title', ui.edit and 'Edit task' or 'Add a task...', ui.title, 513)
     if previousTitle ~= ui.title[1] then ui.error = nil end
     ui.enterSubmitted = enter
     ui.typing = im.IsItemActive()
@@ -307,7 +332,7 @@ local function input(ui, cfg, save, now)
         im.SetNextItemWidth(-1)
         local placeholder = 'Optional, e.g. 2h 15m'
         if current and current.due > 0 and not ui.removeTimer then placeholder = 'Keep timer or enter new duration' end
-        if im.InputTextWithHint('##duration', placeholder, ui.timer, 40, ImGuiInputTextFlags_EnterReturnsTrue) then
+        if textField(cfg.colors, '##duration', placeholder, ui.timer, 40) then
             enter, ui.enterSubmitted = true, true
         end
         ui.typing = ui.typing or im.IsItemActive()
@@ -316,7 +341,7 @@ local function input(ui, cfg, save, now)
         im.SameLine(0, 12)
         checkbox('Sound', ui.sound)
         im.Separator()
-        if counterInputs(ui, label, paired) then enter, ui.enterSubmitted = true, true end
+        if counterInputs(ui, label, paired, cfg.colors) then enter, ui.enterSubmitted = true, true end
         im.Separator()
         local tint = cfg.colors.accent
         im.PushStyleColor(ImGuiCol_Button, {tint[1], tint[2], tint[3], 0.25})
@@ -402,7 +427,6 @@ local function countdown(ui, task, cfg, now)
 end
 
 local green = { 0.43, 0.86, 0.55, 1 }
-local rowRadius = 4
 local tick = '\226\156\147' -- U+2713
 
 local function completion(task, now, x, y, w, height, colors)
@@ -725,7 +749,7 @@ function hud.render(ui, cfg, save, now)
     im.PushStyleColor(ImGuiCol_ButtonHovered, { tint[1], tint[2], tint[3], 0.20 })
     im.PushStyleColor(ImGuiCol_ButtonActive, { tint[1], tint[2], tint[3], 0.30 })
     im.PushStyleColor(ImGuiCol_Separator, { tint[1], tint[2], tint[3], 0.22 })
-    im.PushStyleColor(ImGuiCol_FrameBg, { 0, 0, 0, 0.30 })
+    im.PushStyleColor(ImGuiCol_FrameBg, mix(bg, c.text, 0.10))
     im.PushStyleColor(ImGuiCol_CheckMark, tint)
     im.PushStyleVar(ImGuiStyleVar_WindowPadding, { cfg.padding, cfg.padding })
     im.PushStyleVar(ImGuiStyleVar_WindowRounding, 8)
