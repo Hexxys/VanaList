@@ -82,21 +82,48 @@ local function titleMatches(ui)
     ui.revision, ui.focus, ui.error = ui.revision + 1, true, nil
 end
 
-local function counterInputs(ui)
+-- Measure with the scaled font. Leave room for the widest pair of controls,
+-- and stack captions above their fields when the panel is too narrow.
+local captions = {'Task','Shortcut','Timer','Notify','Counter','Progress','Event',
+    'Monster','Item','Credit','At goal','Quantity','Due','Equipped','Tracking'}
+local function editorLayout(cfg)
+    local column = 0
+    for _, caption in ipairs(captions) do
+        column = math.max(column, im.CalcTextSize(caption) + 12)
+    end
+    local width = im.GetContentRegionAvail()
+    local pair = im.CalcTextSize('Enabled') + im.CalcTextSize('Auto-increment')
+        + 2 * im.GetFrameHeight() + 22
+    local inline = width >= column + im.CalcTextSize('Monster defeated') + im.GetFrameHeight() + 16
+    local function label(text)
+        if inline then im.AlignTextToFramePadding() end
+        im.PushStyleColor(ImGuiCol_Text, cfg.colors.accent)
+        im.TextUnformatted(text)
+        im.PopStyleColor()
+        if inline then im.SameLine(0, column - im.CalcTextSize(text)) end
+    end
+    return label, width >= pair + (inline and column or 0)
+end
+
+local function counterInputs(ui, label, paired)
     local d = ui.counter
-    checkbox('Counter', d.enabled)
+    label('Counter')
+    checkbox('Enabled', d.enabled)
     if not d.enabled[1] then return false end
-    im.SameLine()
+    if paired then im.SameLine(0, 12) else label('Tracking') end
     checkbox('Auto-increment', d.automatic)
+    label('Progress')
     im.SetNextItemWidth(-1)
     local enter = im.InputTextWithHint('##progress', 'Current/goal, e.g. 0/12', d.progress, 16,
         ImGuiInputTextFlags_EnterReturnsTrue)
     ui.typing = ui.typing or im.IsItemActive()
     if d.automatic[1] then
+        label('Event')
         d.kind = choose('##event', rules.events, d.kind)
         if d.kind == 'wsp' or d.kind == 'kill' or d.kind == 'craft' or d.kind == 'obtain' then
+            label(d.kind == 'kill' and 'Monster' or 'Item')
             im.SetNextItemWidth(-1)
-            local hintText = d.kind == 'kill' and 'Monster name (blank for any)' or 'Item name or ID (blank for any)'
+            local hintText = d.kind == 'kill' and 'Any monster' or 'Any item (name or ID)'
             local previous = d.subject[1]
             if im.InputTextWithHint('##subject', hintText, d.subject, 100, ImGuiInputTextFlags_EnterReturnsTrue) then
                 enter = true
@@ -111,14 +138,22 @@ local function counterInputs(ui)
                 im.TextUnformatted('Estimate only. Check XP eligibility.')
                 local inv = AshitaCore:GetMemoryManager():GetInventory()
                 local main, ranged = W.equipped(inv,0), W.equipped(inv,2)
+                if main or ranged then label('Equipped') end
                 if main and im.SmallButton('Use main') then d.subject[1] = tostring(main) end
                 if main and ranged then im.SameLine() end
                 if ranged and im.SmallButton('Use range') then d.subject[1] = tostring(ranged) end
-            elseif d.kind == 'kill' then d.credit = choose('##credit', rules.scopes, d.credit)
-            else checkbox('Count batches instead of units', d.events) end
+            elseif d.kind == 'kill' then
+                label('Credit')
+                d.credit = choose('##credit', rules.scopes, d.credit)
+            else
+                label('Quantity')
+                checkbox('Count batches', d.events)
+                if im.IsItemHovered() then im.SetTooltip('Unchecked counts individual units.') end
+            end
         end
     end
-    checkbox('Complete at goal', d.finish)
+    label('At goal')
+    checkbox('Complete task', d.finish)
     return enter
 end
 
@@ -220,6 +255,11 @@ local function input(ui, cfg, save, now)
     if not ui.chat then ui.chat, ui.sound = { cfg.chat }, { cfg.sound } end
     if not ui.more then ui.chat[1], ui.sound[1] = cfg.chat, cfg.sound end
     im.PushID(ui.draftId .. ui.revision)
+    local label, paired
+    if ui.more then
+        label, paired = editorLayout(cfg)
+        label('Task')
+    end
     if ui.focus then im.SetKeyboardFocusHere(0); ui.focus = false end
     local h = im.GetFrameHeight()
     im.SetNextItemWidth(-h - 6)
@@ -237,8 +277,10 @@ local function input(ui, cfg, save, now)
     hint(ui.more and 'Cancel' or 'Timer, counter and notification options')
     titleMatches(ui)
     if ui.more then
+        if not label then label, paired = editorLayout(cfg) end
+        label('Shortcut')
         im.SetNextItemWidth(-1)
-        if im.BeginCombo('##shortcuts', 'Insert shortcut...') then
+        if im.BeginCombo('##shortcuts', 'Insert...') then
             local ctx = schedule.context(now)
             if ctx.job and im.Selectable('Current job   ' .. ctx.job) then addShortcut(ui, '@job:' .. ctx.job) end
             if ctx.zoneId and im.Selectable('Current zone   ' .. ctx.zone) then addShortcut(ui, '@zone:' .. ctx.zoneId) end
@@ -252,26 +294,29 @@ local function input(ui, cfg, save, now)
         im.Separator()
         local current = ui.edit and tasks.find(cfg, ui.edit)
         if current and current.due > 0 then
+            label('Due')
             if ui.removeTimer then
                 if im.SmallButton('Keep existing timer') then ui.removeTimer = false end
             else
-                im.TextUnformatted('Due ' .. os.date('%b %d %H:%M', current.due))
+                im.TextUnformatted(os.date('%b %d %H:%M', current.due))
                 im.SameLine()
                 if im.SmallButton('Remove') then ui.removeTimer = true; ui.timer[1] = '' end
             end
         end
+        label('Timer')
         im.SetNextItemWidth(-1)
-        local placeholder = 'Optional timer, e.g. 2h 15m'
+        local placeholder = 'Optional, e.g. 2h 15m'
         if current and current.due > 0 and not ui.removeTimer then placeholder = 'Keep timer or enter new duration' end
         if im.InputTextWithHint('##duration', placeholder, ui.timer, 40, ImGuiInputTextFlags_EnterReturnsTrue) then
             enter, ui.enterSubmitted = true, true
         end
         ui.typing = ui.typing or im.IsItemActive()
+        label('Notify')
         checkbox('Chat', ui.chat)
-        im.SameLine()
+        im.SameLine(0, 12)
         checkbox('Sound', ui.sound)
         im.Separator()
-        if counterInputs(ui) then enter, ui.enterSubmitted = true, true end
+        if counterInputs(ui, label, paired) then enter, ui.enterSubmitted = true, true end
         im.Separator()
         local tint = cfg.colors.accent
         im.PushStyleColor(ImGuiCol_Button, {tint[1], tint[2], tint[3], 0.25})

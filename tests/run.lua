@@ -152,8 +152,11 @@ local im = {
     GetTextLineHeight = function() return 14 end, GetFontSize = function() return 14 end,
     GetCursorScreenPos = point, SetCursorScreenPos = function(pos) cursorX = pos[1] end, Dummy = noop, GetScrollY = point,
     GetMousePos = function() return 5, frame.y or 0 end, CalcTextSize = function(s) return #s * 7, 14 end,
-    SetScrollHereY = noop, AlignTextToFramePadding = noop, SameLine = noop, Separator = noop,
+    SetScrollHereY = noop, AlignTextToFramePadding = noop, SameLine = function(_, gap)
+        if frame.lastCaption == 'Progress' then frame.progressGap = gap end
+    end, Separator = noop,
     SetNextItemWidth = noop, TextUnformatted = function(text)
+        if frame.captions then table.insert(frame.captions, text); frame.lastCaption = text end
         if frame.collect then table.insert(infoText, text) end
         if text == 'Buy oils' then labelX = cursorX end
     end, TextColored = function(c, t)
@@ -194,6 +197,7 @@ local im = {
     InputTextWithHint = function(label, hint, buf)
         if label == '##title' then assert(hint == 'Add a task...' or hint == 'Edit task') end
         item = label
+        frame.lastCaption = nil
         if frame[label] then buf[1] = frame[label] end
         if label == '##title' then frame.draft = buf[1] end
         return frame.enter == label
@@ -532,9 +536,17 @@ render({click = '##task', id = 'task' .. silk.id})
 assert(not tasks.find(cfg, silk.id))
 command('/todo history')
 -- Exercise the actual editor, packet callback, batched save and completion path.
-render({click='+##timer', ['##title']='Practice', toggle='Counter'})
-render({toggle='Auto-increment', direction='Synthesis attempt', ['##progress']='0/2'})
-render({toggle='Complete at goal',click='Add'})
+render({click='+##timer', ['##title']='Practice', toggle='Enabled'})
+render({toggle='Auto-increment', width=400, captions={}})
+local fields='Task,Shortcut,Timer,Notify,Counter,Progress,Event,Monster,Credit,At goal'
+assert(table.concat(frame.captions,','):find(fields,1,true))
+assert(frame.progressGap == 12)
+render({width=260, captions={}})
+assert(frame.progressGap == 12 and table.concat(frame.captions,','):find('Counter,Tracking,Progress',1,true))
+render({width=211, captions={}})
+assert(not frame.progressGap and table.concat(frame.captions,','):find(fields,1,true))
+render({direction='Synthesis attempt', ['##progress']='0/2'})
+render({toggle='Complete task',click='Add'})
 local practice=cfg.tasks[#cfg.tasks]
 assert(practice.tracker=='synth' and practice.goal==2 and practice.autoFinish)
 local oldCore=AshitaCore
@@ -568,9 +580,10 @@ AshitaCore.GetResourceManager=function() return {
     end
 } end
 local countBefore=#cfg.tasks
-render({click='+##timer', ['##title']='Find silk', toggle='Counter'})
+render({click='+##timer', ['##title']='Find silk', toggle='Enabled'})
 render({toggle='Auto-increment', direction='Item obtained', ['##progress']='0/8', ['##subject']='silk th'})
-render({click='Add'})
+render({click='Add',captions={}})
+assert(table.concat(frame.captions,','):find('Event,Item,Quantity,At goal',1,true))
 assert(#cfg.tasks==countBefore)
 render({direction='Silk Thread  [123]'})
 render({click='Add'})
