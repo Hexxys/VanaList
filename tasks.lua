@@ -1,5 +1,6 @@
 -- Pure task operations. IDs stay stable across sorting, editing and deletion.
 local schedule = require('schedule')
+local items = require('itemlookup')
 local tasks = {}
 local units = { d = 86400, h = 3600, m = 60, s = 1 }
 local maxSeconds = 365 * 86400
@@ -36,6 +37,8 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now)
     local opts, duration
     title, opts, duration = schedule.parse(title)
     if not title then return nil, opts end
+    local itemError = items.validate(opts)
+    if itemError then return nil, itemError end
     if duration then
         if seconds ~= nil then return nil, 'Use just one timer per task.' end
         seconds = tasks.duration(duration)
@@ -57,6 +60,7 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now)
         cfg.next_id = cfg.next_id + 1
         table.insert(cfg.tasks, task)
     end
+    if task.tracker ~= opts.tracker then task.paused = nil end
     if task.daily and not opts.daily then task.tomorrow, task.parked = nil, nil end
     if task.zone ~= opts.zone or task.job ~= opts.job or task.only ~= opts.only then
         task.triggered, task.wasMatching = nil, nil
@@ -71,7 +75,7 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now)
             task.at = schedule.window(opts, schedule.context(now).raw)
         end
     end
-    for _, key in ipairs({'job','zone','daily','only','category','progress','goal','moon','weekday','startVT','endVT','suffix'}) do
+    for _, key in ipairs({'job','zone','daily','only','category','progress','goal','moon','weekday','startVT','endVT','suffix','tracker','subject','credit','countMode','autoFinish'}) do
         task[key] = opts[key]
     end
     task.title, task.chat, task.sound = title, chat, sound
@@ -106,7 +110,7 @@ local function record(cfg, task, now, kind)
 end
 
 local function resetCycle(task, now)
-    task.eventId = nil
+    task.eventId, task.paused = nil, nil
     task.done, task.notified = false, false
     task.parked, task.tomorrow, task.triggered, task.wasMatching = nil, nil, nil, nil
     task.at, task.alertEnd = nil, nil
@@ -165,6 +169,18 @@ function tasks.setDone(cfg, task, done, now)
     end
 end
 
+function tasks.advance(cfg, t, amount, now)
+    if t.done or not t.goal or t.progress >= t.goal or amount <= 0 then return false end
+    t.progress = math.min(t.goal, t.progress + amount)
+    if t.autoFinish and t.progress == t.goal then tasks.setDone(cfg, t, true, now) end
+    return true
+end
+
+-- Keep the row in its original position until its countdown ends or is cancelled.
+function tasks.grouped(t)
+    return t.done and not t.clear_at
+end
+
 -- Clearing a daily row hides it until the next local midnight.
 local function clearRow(cfg, i)
     local task = cfg.tasks[i]
@@ -220,19 +236,20 @@ function tasks.view(cfg, hidden)
     for _, task in ipairs(cfg.tasks) do
         if not (hidden and hidden[task.id]) then
             if not task.done then active = active + 1 end
-            local group = cfg.group_done and task.done and completed or rows
+            local group = cfg.group_done and tasks.grouped(task) and completed or rows
             table.insert(group, task)
         end
     end
+    local boundary = #rows
     for _, task in ipairs(completed) do table.insert(rows, task) end
-    return rows, active
+    return rows, active, boundary
 end
 
 function tasks.move(cfg, id, targetId)
     local task, from = tasks.find(cfg, id)
     local target, to = tasks.find(cfg, targetId)
     if not task or not target or from == to then return false end
-    if cfg.group_done and task.done ~= target.done then return false end
+    if cfg.group_done and tasks.grouped(task) ~= tasks.grouped(target) then return false end
     table.remove(cfg.tasks, from)
     table.insert(cfg.tasks, to, task)
     return true

@@ -1,5 +1,6 @@
 -- Run from the project root with LuaJIT. No game installation required.
 dofile('tests/context.lua')
+dofile('tests/tracking.lua')
 local tasks = require('tasks')
 assert(tasks.duration('1D 2h 3m4s') == 93784)
 assert(tasks.duration('365d') == 31536000)
@@ -87,6 +88,11 @@ ImGuiKey_Enter, ImGuiKey_KeypadEnter = 525, 627
 local ioState = { MouseDrawCursor = false }
 ImGuiHoveredFlags_ChildWindows = 1
 local draw = {}
+function draw:AddRect(a,b,color,radius,flags,thickness)
+    assert(a[1]==5 and b[1]==200 and radius==4 and flags==0 and thickness==1)
+    frame.edges = frame.edges or {}
+    frame.edges[item] = color
+end
 function draw:AddLine(a, b, color, thickness)
     if a[2] == b[2] then
         assert(thickness == 2 and color[4] >= 0.5)
@@ -103,6 +109,13 @@ end
 function draw:PopClipRect() pop() end
 function draw:AddRectFilled(a, b, color, radius)
     assert(b[2] - a[2] == 20 and radius == 4)
+    if color == cfg.colors.counter_fill then
+        frame.fill = frame.clip[2] - a[1]
+        return
+    elseif color ~= cfg.colors.elapsed and color ~= cfg.colors.remaining then
+        frame.flash = true
+        return
+    end
     frame.bar = b[1] - a[1]
     if color == cfg.colors.elapsed then
         assert(frame.clip[1] == a[1])
@@ -119,6 +132,7 @@ local picker
 local font = { IsGlyphInFont = function(_, code) return code == 0x2713 and frame.glyph end }
 local im = {
     GetWindowDrawList = function() return draw end,
+    GetItemRectMin = function() return 5, 10 end, GetItemRectMax = function() return 200, 30 end,
     GetColorU32 = function(c) return c end,
     GetIO = function() return ioState end,
     IsWindowHovered = function(flags)
@@ -135,14 +149,20 @@ local im = {
     GetWindowPos = function() return 30, top end,
     GetWindowHeight = function() return frame.height or 100 end,
     SetWindowPos = function(pos) top = pos[2] end,
-    BeginCombo = yes, Selectable = function(label) return frame.direction == label end, EndCombo = noop,
+    BeginCombo = yes, Selectable = function(label)
+        if label:match('%[%d+%]$') then frame.suggestion = label end
+        return frame.direction == label
+    end, EndCombo = noop,
     SetNextWindowSize = noop, SetNextWindowSizeConstraints = noop,
     GetFrameHeight = function() return 20 end, GetContentRegionAvail = function() return frame.width or 300, 200 end,
     GetTextLineHeight = function() return 14 end, GetFontSize = function() return 14 end,
     GetCursorScreenPos = point, SetCursorScreenPos = function(pos) cursorX = pos[1] end, Dummy = noop, GetScrollY = point,
     GetMousePos = function() return 5, frame.y or 0 end, CalcTextSize = function(s) return #s * 7, 14 end,
-    SetScrollHereY = noop, AlignTextToFramePadding = noop, SameLine = noop, Separator = noop,
+    SetScrollHereY = noop, AlignTextToFramePadding = noop, SameLine = function(_, gap)
+        if frame.lastCaption == 'Progress' then frame.progressGap = gap end
+    end, Separator = noop,
     SetNextItemWidth = noop, TextUnformatted = function(text)
+        if frame.captions then table.insert(frame.captions, text); frame.lastCaption = text end
         if frame.collect then table.insert(infoText, text) end
         if text == 'Buy oils' then labelX = cursorX end
     end, TextColored = function(c, t)
@@ -183,7 +203,9 @@ local im = {
     InputTextWithHint = function(label, hint, buf)
         if label == '##title' then assert(hint == 'Add a task...' or hint == 'Edit task') end
         item = label
+        frame.lastCaption = nil
         if frame[label] then buf[1] = frame[label] end
+        if label == '##title' then frame.draft = buf[1] end
         return frame.enter == label
     end,
     IsKeyDown = function(code) return frame.held == code end,
@@ -224,7 +246,10 @@ end
 render()
 assert(poll(0x1C, true) == 128 and poll(0x9C, true) == 128)
 assert(not key(0x1C, true) and not key(0x1C, false))
+render({})
+assert(frame.edges['##title'][2] > cfg.colors.background[2])
 render({ typing = '##title', ['##title'] = 'cancel' })
+assert(frame.edges['##title'] == cfg.colors.accent)
 render({ escape = true })
 assert(captures == 1 and #cfg.tasks == 0)
 render({ typing = '##title' })
@@ -251,6 +276,7 @@ assert(not ioState.MouseDrawCursor)
 assert(labelX == 6 + 4 * 7) -- left inset, three marker characters and a space
 render({ click = '+##timer', ['##title'] = 'Dynamis' })
 render({ typing = '##duration' })
+assert(frame.edges['##duration'] == cfg.colors.accent and frame.edges['##title'] ~= cfg.colors.accent)
 ioState.MouseDrawCursor = true -- Another addon enabled it first.
 render({ ['##duration'] = '2h', enter = '##duration', hovered = true })
 assert(poll(0x9C, true, 128) == 128)
@@ -276,7 +302,7 @@ assert(cfg.auto_clear and cfg.clear_delay == 30)
 assert(cfg.tasks[2].done and cfg.tasks[2].clear_at == now + 30)
 assert(frame.strokes == 2 and frame.bar == 300 and not frame.sweep)
 render({ glyph = true })
-assert(frame.tick and not frame.strokes and frame.divider)
+assert(frame.tick and not frame.strokes and not frame.divider)
 cfg.group_done = false
 render()
 assert(not frame.divider)
@@ -505,6 +531,7 @@ local clickCounter = {click = '##task', id = 'task' .. counter.id}
 local historyCount = #cfg.history
 for n = 1, counter.goal do
     render(clickCounter)
+    assert(frame.fill == 300 * n / counter.goal)
     assert(counter.progress == n and not counter.done and not counter.clear_at)
     assert(#cfg.history == historyCount)
 end
@@ -518,6 +545,83 @@ assert(silk.done and silk.progress == 8)
 render({click = '##task', id = 'task' .. silk.id})
 assert(not tasks.find(cfg, silk.id))
 command('/todo history')
+-- Exercise the actual editor, packet callback, batched save and completion path.
+render({click='+##timer', ['##title']='Practice', toggle='Enabled'})
+render({toggle='Auto-increment', width=400, captions={}})
+local fields='Task,Shortcut,Timer,Notify,Counter,Progress,Event,Monster,Credit,At goal'
+assert(table.concat(frame.captions,','):find(fields,1,true))
+assert(frame.progressGap == 12)
+render({width=260, captions={}})
+assert(frame.progressGap == 12 and table.concat(frame.captions,','):find('Counter,Tracking,Progress',1,true))
+render({width=211, captions={}})
+assert(not frame.progressGap and table.concat(frame.captions,','):find(fields,1,true))
+render({direction='Synthesis attempt', ['##progress']='0/2'})
+render({toggle='Complete task',click='Add'})
+local practice=cfg.tasks[#cfg.tasks]
+assert(practice.tracker=='synth' and practice.goal==2 and practice.autoFinish)
+local oldCore=AshitaCore
+AshitaCore={GetMemoryManager=function() return {
+    GetInventory=function() return {GetContainerCountMax=function() return 0 end} end,
+    GetParty=function() return {GetMemberTargetIndex=function() return 9 end} end,
+    GetPlayer=function() return nil end, GetEntity=function() return nil end,
+} end}
+local anim={id=0x030,data=string.rep(string.char(0),8)..string.char(9,0,0,0,2,0,0,0)}
+local savesBefore=saves
+events.packet_in(anim)
+events.packet_in(anim)
+render()
+assert(practice.progress==1 and frame.fill==150 and frame.flash and saves==savesBefore+1)
+render({id='task'..practice.id,menu='Pause tracking'})
+now=now+3
+events.packet_in(anim)
+render()
+assert(practice.progress==1 and practice.paused)
+render({id='task'..practice.id,menu='Resume tracking'})
+render({id='task'..practice.id,menu='Edit / timer'})
+events.packet_in(anim)
+render({click='Save'})
+assert(practice.done and practice.progress==2 and practice.clear_at and cfg.history[1].tracker=='synth')
+local again=tasks.recover(cfg,cfg.history[1],true,now)
+assert(again.progress==0 and again.autoFinish and again.tracker=='synth')
+AshitaCore.GetResourceManager=function() return {
+    GetItemById=function(_,id)
+        if id==123 then return {Id=id,Name={'Silk Thread'}} end
+        if id==200 then return {Id=id,Name={'Gun of Trials'}} end
+    end
+} end
+local countBefore=#cfg.tasks
+render({click='+##timer', ['##title']='Find silk', toggle='Enabled'})
+render({toggle='Auto-increment', direction='Item obtained', ['##progress']='0/8', ['##subject']='silk th'})
+render({click='Add',captions={}})
+assert(table.concat(frame.captions,','):find('Event,Item,Quantity,At goal',1,true))
+assert(#cfg.tasks==countBefore)
+render({direction='Silk Thread  [123]'})
+render({click='Add'})
+local picked=cfg.tasks[#cfg.tasks]
+assert(#cfg.tasks==countBefore+1 and picked.subject=='123' and picked.tracker=='obtain')
+-- Main-input shorthand shares the picker but must preserve the rest of the draft.
+for _,case in ipairs({
+    {'wsp','Gun','Gun of Trials  [200]','200'},
+    {'CRAFT','silK_th','Silk Thread  [123]','123'},
+    {'obtain','12','Silk Thread  [123]','123'},
+}) do
+    local before=#cfg.tasks
+    local prefix='Trials 0/300 @'..case[1]..':'
+    render({['##title']=prefix..case[2],typing='##title'})
+    assert(frame.suggestion==case[3])
+    render({direction=case[3]})
+    render({})
+    assert(frame.draft==prefix..case[4]..' ' and not frame.suggestion and #cfg.tasks==before)
+    render({enter='##title'})
+    local saved=cfg.tasks[#cfg.tasks]
+    assert(#cfg.tasks==before+1 and saved.title=='Trials' and saved.goal==300)
+    assert(saved.tracker==case[1]:lower() and saved.subject==case[4])
+end
+for _,text in ipairs({'@kill:Gun','Look@wsp:Gun','@wsp:Gun ','@wsp:Gun @complete','@wsp:','@synth:Gun'}) do
+    render({['##title']=text,typing='##title'})
+    assert(not frame.suggestion and frame.draft==text)
+end
+AshitaCore=oldCore
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy
     { id = 2, done = true, clear_at = now },

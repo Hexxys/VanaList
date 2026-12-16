@@ -2,11 +2,213 @@ local im = require('imgui')
 local bit = require('bit')
 local tasks = require('tasks')
 local schedule = require('schedule')
+local rules = require('rules')
+local W = require('wsp')
+local items = require('itemlookup')
 local hud = {}
+
+local rowRadius = 4
+
+-- Derive field surfaces from the active palette so custom themes stay coherent.
+local function mix(a, b, t)
+    return {a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t, a[3] + (b[3]-a[3])*t, 1}
+end
+
+local function textField(colors, id, hint, buffer, size)
+    local primary = id == '##title'
+    local bg, ink = colors.background, colors.text
+    local fill = mix(bg, ink, primary and 0.14 or 0.09)
+    local edge = mix(bg, ink, primary and 0.42 or 0.26)
+    im.PushStyleColor(ImGuiCol_FrameBg, fill)
+    im.PushStyleColor(ImGuiCol_TextDisabled, mix(bg, ink, 0.74))
+    local submitted = im.InputTextWithHint(id, hint, buffer, size, ImGuiInputTextFlags_EnterReturnsTrue)
+    im.PopStyleColor(2)
+    if im.IsItemActive() then
+        edge = colors.accent
+    elseif im.IsItemHovered() then
+        edge = mix(edge, colors.accent, 0.50)
+    end
+    local x, y = im.GetItemRectMin()
+    local right, bottom = im.GetItemRectMax()
+    im.GetWindowDrawList():AddRect({x,y}, {right,bottom}, im.GetColorU32(edge), rowRadius, 0, 1)
+    return submitted
+end
+
+local function counterDraft(t)
+    t = t or {}
+    return {
+        enabled = {t.goal ~= nil}, automatic = {t.tracker ~= nil},
+        progress = {('%d/%d'):format(t.progress or 0, t.goal or 10)},
+        original = t.progress, kind = t.tracker or 'kill', credit = t.credit or 'pet',
+        subject = {t.subject or ''}, events = {t.countMode == 'events'}, finish = {t.autoFinish or false},
+    }
+end
+
+local function choose(label, options, selected)
+    local preview
+    for _, entry in ipairs(options) do if entry[1] == selected then preview = entry[2] end end
+    im.SetNextItemWidth(-1)
+    if im.BeginCombo(label, preview) then
+        for _, entry in ipairs(options) do
+            if im.Selectable(entry[2], selected == entry[1]) then selected = entry[1] end
+        end
+        im.EndCombo()
+    end
+    return selected
+end
+
+-- Scope the contrast changes to checkboxes, including the Settings tabs.
+local function checkbox(label, value)
+    im.PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1)
+    im.PushStyleColor(ImGuiCol_Border, {0.64, 0.73, 0.82, 0.85})
+    im.PushStyleColor(ImGuiCol_FrameBg, {0.16, 0.21, 0.28, 0.96})
+    im.PushStyleColor(ImGuiCol_FrameBgHovered, {0.24, 0.34, 0.44, 1})
+    im.PushStyleColor(ImGuiCol_FrameBgActive, {0.29, 0.41, 0.52, 1})
+    local changed = im.Checkbox(label, value)
+    im.PopStyleColor(4)
+    im.PopStyleVar()
+    return changed
+end
+
+local function itemMatches(id, text, preview)
+    local picked
+    if text == '' then return end
+    local matches, busy = items.search(text, id)
+    if preview and matches[1] and matches[1].id == text then
+        im.TextUnformatted(matches[1].name)
+        return
+    end
+    if #matches > 0 then
+        if im.BeginChild(id, {0, im.GetFrameHeight() * math.min(4,#matches)}, 0) then
+            for _, row in ipairs(matches) do
+                if im.Selectable(row.name .. '  [' .. row.id .. ']', false) then
+                    picked = row.id
+                end
+            end
+        end
+        im.EndChild()
+    end
+    if busy then im.TextUnformatted('Indexing items...')
+    elseif #matches == 0 then im.TextUnformatted('No matching items.') end
+    return picked
+end
+
+-- Only complete the last token. A space dismisses results without committing a task.
+local function titleMatches(ui)
+    local title = ui.title[1]
+    local token = title:match('%S+$')
+    if not token or token:sub(1,1) ~= '@' then return end
+    local key, kind, subject = rules.token(token)
+    if key ~= 'tracker' or not subject or
+        (kind ~= 'craft' and kind ~= 'obtain' and kind ~= 'wsp') then return end
+    local picked = itemMatches('##titleMatches', subject, false)
+    if not picked then return end
+    local prefix = title:sub(1, #title - #token + #kind + 2)
+    if #prefix + #picked > 500 then ui.error = 'The task is too long.'; return end
+    ui.title[1] = prefix .. picked .. ' '
+    ui.revision, ui.focus, ui.error = ui.revision + 1, true, nil
+end
+
+-- Measure with the scaled font. Leave room for the widest pair of controls,
+-- and stack captions above their fields when the panel is too narrow.
+local captions = {'Task','Shortcut','Timer','Notify','Counter','Progress','Event',
+    'Monster','Item','Credit','At goal','Quantity','Due','Equipped','Tracking'}
+local function editorLayout(cfg)
+    local column = 0
+    for _, caption in ipairs(captions) do
+        column = math.max(column, im.CalcTextSize(caption) + 12)
+    end
+    local width = im.GetContentRegionAvail()
+    local pair = im.CalcTextSize('Enabled') + im.CalcTextSize('Auto-increment')
+        + 2 * im.GetFrameHeight() + 22
+    local inline = width >= column + im.CalcTextSize('Monster defeated') + im.GetFrameHeight() + 16
+    local function label(text)
+        if inline then im.AlignTextToFramePadding() end
+        im.PushStyleColor(ImGuiCol_Text, cfg.colors.accent)
+        im.TextUnformatted(text)
+        im.PopStyleColor()
+        if inline then im.SameLine(0, column - im.CalcTextSize(text)) end
+    end
+    return label, width >= pair + (inline and column or 0)
+end
+
+local function counterInputs(ui, label, paired, colors)
+    local d = ui.counter
+    label('Counter')
+    checkbox('Enabled', d.enabled)
+    if not d.enabled[1] then return false end
+    if paired then im.SameLine(0, 12) else label('Tracking') end
+    checkbox('Auto-increment', d.automatic)
+    label('Progress')
+    im.SetNextItemWidth(-1)
+    local enter = textField(colors, '##progress', 'Current/goal, e.g. 0/12', d.progress, 16)
+    ui.typing = ui.typing or im.IsItemActive()
+    if d.automatic[1] then
+        label('Event')
+        d.kind = choose('##event', rules.events, d.kind)
+        if d.kind == 'wsp' or d.kind == 'kill' or d.kind == 'craft' or d.kind == 'obtain' then
+            label(d.kind == 'kill' and 'Monster' or 'Item')
+            im.SetNextItemWidth(-1)
+            local hintText = d.kind == 'kill' and 'Any monster' or 'Any item (name or ID)'
+            local previous = d.subject[1]
+            if textField(colors, '##subject', hintText, d.subject, 100) then
+                enter = true
+            end
+            ui.typing = ui.typing or im.IsItemActive()
+            if previous ~= d.subject[1] then ui.error = nil end
+            if d.kind ~= 'kill' then
+                local picked = itemMatches('##itemMatches', d.subject[1], not im.IsItemActive())
+                if picked then d.subject[1], ui.error = picked, nil end
+            end
+            if d.kind == 'wsp' then
+                im.TextUnformatted('Estimate only. Check XP eligibility.')
+                local inv = AshitaCore:GetMemoryManager():GetInventory()
+                local main, ranged = W.equipped(inv,0), W.equipped(inv,2)
+                if main or ranged then label('Equipped') end
+                if main and im.SmallButton('Use main') then d.subject[1] = tostring(main) end
+                if main and ranged then im.SameLine() end
+                if ranged and im.SmallButton('Use range') then d.subject[1] = tostring(ranged) end
+            elseif d.kind == 'kill' then
+                label('Credit')
+                d.credit = choose('##credit', rules.scopes, d.credit)
+            else
+                label('Quantity')
+                checkbox('Count batches', d.events)
+                if im.IsItemHovered() then im.SetTooltip('Unchecked counts individual units.') end
+            end
+        end
+    end
+    label('At goal')
+    checkbox('Complete task', d.finish)
+    return enter
+end
+
+local function draftTitle(ui, cfg)
+    local d, title = ui.counter, ui.title[1]
+    if not d.enabled[1] then return title end
+    local n, goal = d.progress[1]:match('^%s*(%d+)%s*/%s*(%d+)%s*$')
+    if not n then return nil, 'Use current/goal, e.g. 0/12.' end
+    local current = ui.edit and tasks.find(cfg,ui.edit)
+    -- Keep events received while the editor was open unless progress was changed explicitly.
+    if current and current.goal and tonumber(n) == d.original then n = current.progress end
+    local rule = {autoFinish=d.finish[1]}
+    if d.automatic[1] then
+        rule.tracker = d.kind
+        if d.kind == 'kill' then rule.credit = d.credit end
+        if d.kind == 'obtain' or d.kind == 'craft' then
+            rule.countMode = d.events[1] and 'events' or 'quantity'
+        end
+        if rule.credit or rule.countMode or d.kind == 'wsp' then
+            local subject = d.subject[1]:match('^%s*(.-)%s*$')
+            if subject ~= '' then rule.subject = subject end
+        end
+    end
+    return title .. ' ' .. n .. '/' .. goal .. rules.format(rule)
+end
 
 function hud.new(characterId)
     return {
-        journal = {false}, query = {''}, hidden = {}, windows = {},
+        counter = counterDraft(), flashes = {}, journal = {false}, query = {''}, hidden = {}, windows = {},
         windowsHeld = {}, dataHeld = {}, stateHeld = {},
         trace = { windows = 0, buffer = 0, poll = 0, submit = 0 },
         draftId = 'draft_' .. tostring(characterId) .. '_', options = { false }, info = { false }, open = { true }, title = { '' }, timer = { '' }, revision = 0 }
@@ -14,6 +216,7 @@ end
 
 local function reset(ui)
     ui.edit, ui.error, ui.more, ui.focus, ui.typing = nil, nil, false, false, false
+    ui.counter = counterDraft()
     ui.title, ui.timer = { '' }, { '' }
     ui.chat, ui.sound, ui.removeTimer = nil, nil, false
     -- A new widget ID also discards ImGui's internal edit buffer.
@@ -23,9 +226,10 @@ end
 local function edit(ui, task)
     reset(ui)
     ui.edit, ui.more, ui.focus = task.id, true, true
-    ui.title[1] = schedule.describe(task)
+    ui.title[1] = task.title .. (task.suffix or '')
+    ui.counter = counterDraft(task)
     -- Preserve literal suffixes on old tasks when opening the editor.
-    if not task.suffix and schedule.parse(task.title) ~= task.title then
+    if not task.goal and (task.suffix or '') == '' and schedule.parse(task.title) ~= task.title then
         ui.title[1] = task.title .. ' --'
     end
     ui.chat, ui.sound = { task.chat }, { task.sound }
@@ -42,7 +246,9 @@ local function submit(ui, cfg, save, now)
     elseif ui.removeTimer then
         seconds = 0
     end
-    local task, err = tasks.put(cfg, ui.edit, ui.title[1], seconds, ui.chat[1], ui.sound[1], now)
+    local title, errorText = draftTitle(ui, cfg)
+    if not title then ui.error = errorText; return end
+    local task, err = tasks.put(cfg, ui.edit, title, seconds, ui.chat[1], ui.sound[1], now)
     if not task then
         ui.error, ui.focus = err, true
         return
@@ -75,11 +281,17 @@ local function input(ui, cfg, save, now)
     if not ui.chat then ui.chat, ui.sound = { cfg.chat }, { cfg.sound } end
     if not ui.more then ui.chat[1], ui.sound[1] = cfg.chat, cfg.sound end
     im.PushID(ui.draftId .. ui.revision)
+    local label, paired
+    if ui.more then
+        label, paired = editorLayout(cfg)
+        label('Task')
+    end
     if ui.focus then im.SetKeyboardFocusHere(0); ui.focus = false end
     local h = im.GetFrameHeight()
     im.SetNextItemWidth(-h - 6)
-    local enter = im.InputTextWithHint('##title', ui.edit and 'Edit task' or 'Add a task...', ui.title, 513,
-        ImGuiInputTextFlags_EnterReturnsTrue)
+    local previousTitle = ui.title[1]
+    local enter = textField(cfg.colors, '##title', ui.edit and 'Edit task' or 'Add a task...', ui.title, 513)
+    if previousTitle ~= ui.title[1] then ui.error = nil end
     ui.enterSubmitted = enter
     ui.typing = im.IsItemActive()
     im.SameLine(0, 6)
@@ -87,27 +299,13 @@ local function input(ui, cfg, save, now)
     if im.Button(ui.more and 'x##close' or '+##timer', { h, h }) then
         if ui.more then cancel = true else ui.more = true end
     end
-    hint(ui.more and 'Cancel' or 'Timer and notification options')
+    hint(ui.more and 'Cancel' or 'Timer, counter and notification options')
+    titleMatches(ui)
     if ui.more then
-        local current = ui.edit and tasks.find(cfg, ui.edit)
-        if current and current.due > 0 then
-            if ui.removeTimer then
-                if im.SmallButton('Keep existing timer') then ui.removeTimer = false end
-            else
-                im.TextUnformatted('Due ' .. os.date('%b %d %H:%M', current.due))
-                im.SameLine()
-                if im.SmallButton('Remove') then ui.removeTimer = true; ui.timer[1] = '' end
-            end
-        end
+        if not label then label, paired = editorLayout(cfg) end
+        label('Shortcut')
         im.SetNextItemWidth(-1)
-        local placeholder = 'Optional timer, e.g. 2h 15m'
-        if current and current.due > 0 and not ui.removeTimer then placeholder = 'Keep timer or enter new duration' end
-        if im.InputTextWithHint('##duration', placeholder, ui.timer, 40, ImGuiInputTextFlags_EnterReturnsTrue) then
-            enter, ui.enterSubmitted = true, true
-        end
-        ui.typing = ui.typing or im.IsItemActive()
-        im.SetNextItemWidth(-1)
-        if im.BeginCombo('##shortcuts', 'Insert shortcut...') then
+        if im.BeginCombo('##shortcuts', 'Insert...') then
             local ctx = schedule.context(now)
             if ctx.job and im.Selectable('Current job   ' .. ctx.job) then addShortcut(ui, '@job:' .. ctx.job) end
             if ctx.zoneId and im.Selectable('Current zone   ' .. ctx.zone) then addShortcut(ui, '@zone:' .. ctx.zoneId) end
@@ -118,11 +316,39 @@ local function input(ui, cfg, save, now)
             end
             im.EndCombo()
         end
-        im.Checkbox('Chat', ui.chat)
-        im.SameLine()
-        im.Checkbox('Sound', ui.sound)
+        im.Separator()
+        local current = ui.edit and tasks.find(cfg, ui.edit)
+        if current and current.due > 0 then
+            label('Due')
+            if ui.removeTimer then
+                if im.SmallButton('Keep existing timer') then ui.removeTimer = false end
+            else
+                im.TextUnformatted(os.date('%b %d %H:%M', current.due))
+                im.SameLine()
+                if im.SmallButton('Remove') then ui.removeTimer = true; ui.timer[1] = '' end
+            end
+        end
+        label('Timer')
+        im.SetNextItemWidth(-1)
+        local placeholder = 'Optional, e.g. 2h 15m'
+        if current and current.due > 0 and not ui.removeTimer then placeholder = 'Keep timer or enter new duration' end
+        if textField(cfg.colors, '##duration', placeholder, ui.timer, 40) then
+            enter, ui.enterSubmitted = true, true
+        end
+        ui.typing = ui.typing or im.IsItemActive()
+        label('Notify')
+        checkbox('Chat', ui.chat)
+        im.SameLine(0, 12)
+        checkbox('Sound', ui.sound)
+        im.Separator()
+        if counterInputs(ui, label, paired, cfg.colors) then enter, ui.enterSubmitted = true, true end
+        im.Separator()
+        local tint = cfg.colors.accent
+        im.PushStyleColor(ImGuiCol_Button, {tint[1], tint[2], tint[3], 0.25})
+        im.PushStyleColor(ImGuiCol_ButtonHovered, {tint[1], tint[2], tint[3], 0.36})
         local width = im.GetContentRegionAvail()
         if im.Button(ui.edit and 'Save' or 'Add', { (width - 6) / 2, h }) then enter = true end
+        im.PopStyleColor(2)
         im.SameLine(0, 6)
         if im.Button('Cancel', { -1, h }) then cancel = true end
     end
@@ -153,7 +379,11 @@ local function context(ui, cfg, task, save)
     if not im.BeginPopupContextItem('actions') then return end
     ui.contextId = task.id
     if task.goal and not task.done then
-        if task.progress < task.goal and im.MenuItem('Increase progress') then task.progress = task.progress + 1; save() end
+        if task.tracker and im.MenuItem(task.paused and 'Resume tracking' or 'Pause tracking') then
+            task.paused = not task.paused
+            save()
+        end
+        if task.progress < task.goal and im.MenuItem('Increase progress') then tasks.advance(cfg, task, 1, ui.now); save() end
         if task.progress > 0 and im.MenuItem('Decrease progress') then task.progress = task.progress - 1; save() end
         im.Separator()
     end
@@ -197,7 +427,6 @@ local function countdown(ui, task, cfg, now)
 end
 
 local green = { 0.43, 0.86, 0.55, 1 }
-local rowRadius = 4
 local tick = '\226\156\147' -- U+2713
 
 local function completion(task, now, x, y, w, height, colors)
@@ -247,7 +476,7 @@ local function row(ui, cfg, task, save, now, height, hovered)
     local x, y = im.GetCursorScreenPos()
     local w = im.GetContentRegionAvail()
     local dragging = ui.drag and hovered and tasks.find(cfg, ui.drag)
-    local target = dragging and (not cfg.group_done or dragging.done == task.done)
+    local target = dragging and (not cfg.group_done or tasks.grouped(dragging) == tasks.grouped(task))
     if target then im.PushStyleColor(ImGuiCol_Button, { 0.16, 0.37, 0.38, 0.9 }) end
     local clicked = im.Button('##task', { w, height })
     if target then im.PopStyleColor() end
@@ -258,11 +487,26 @@ local function row(ui, cfg, task, save, now, height, hovered)
         if task.done then
             tasks.remove(cfg, task.id)
         elseif task.goal and task.progress < task.goal then
-            task.progress = task.progress + 1
+            tasks.advance(cfg, task, 1, ui.now)
         else
             tasks.setDone(cfg, task, true, ui.now)
         end
         save()
+    end
+    if task.goal and not task.done then
+        local draw = im.GetWindowDrawList()
+        local a, b = {x,y}, {x+w,y+height}
+        if cfg.progress_fill and task.progress > 0 then
+            draw:PushClipRect(a, {x + w * task.progress / task.goal, y+height}, true)
+            draw:AddRectFilled(a, b, im.GetColorU32(colors.counter_fill), rowRadius)
+            draw:PopClipRect()
+        end
+        local flash = cfg.progress_flash and ui.flashes[task.id]
+        if flash then
+            local tint = colors.accent
+            local alpha = math.max(0, 1 - (ui.now - flash)/0.6)
+            draw:AddRectFilled(a,b,im.GetColorU32({tint[1],tint[2],tint[3],0.24*alpha}),rowRadius)
+        end
     end
     local timer, color = countdown(ui, task, cfg, now)
     local timerWidth = timer and (im.CalcTextSize(timer) + 10) or 0
@@ -279,7 +523,11 @@ local function row(ui, cfg, task, save, now, height, hovered)
     im.PushStyleColor(ImGuiCol_Text, task.done and colors.muted or colors.text)
     local label = task.title
     if task.category then label = '#' .. task.category .. ' ' .. label end
-    if task.goal then label = ('%d/%d '):format(task.progress,task.goal) .. label end
+    if task.goal then
+        local prefix = task.tracker == 'wsp' and '~' or ''
+        if task.paused then prefix = 'II ' .. prefix end
+        label = ('%s%d/%d '):format(prefix,task.progress,task.goal) .. label
+    end
     im.TextUnformatted(label)
     im.PopStyleColor()
     im.PopClipRect()
@@ -328,7 +576,7 @@ local function list(ui, cfg, save, now)
         im.PushStyleColor(ImGuiCol_ButtonActive, { bg[1], bg[2], bg[3], math.min(1, bg[4] + 0.22) })
         for i, task in ipairs(rows) do
             local ry = y + (i - 1) * (h + 4)
-            if cfg.group_done and ui.active > 0 and i == ui.active + 1 then
+            if cfg.group_done and ui.boundary > 0 and i == ui.boundary + 1 then
                 im.GetWindowDrawList():AddLine({ x, ry - 2 }, { x + width, ry - 2 }, im.GetColorU32(cfg.colors.divider), 2)
             end
             local hovered = mx >= x and mx < x + width and my >= ry and my < ry + h + 4
@@ -432,6 +680,13 @@ local infoPages = {
         { 'Daily and progress', 'Check AH @daily resets at local midnight after completion. Farm silk 0/12 #Crafting adds a counter and category. Click to add 1. Once full, click again to complete. Right-click to adjust or finish early.' },
         { 'History', 'Use /vl history to search, restore, repeat or manage hidden tasks. /vl undo restores the most recent entry. End a title with -- to keep shortcuts literal.' },
     },
+    { 'Tracking',
+        { 'Automatic counters', 'Use + > Counter > Auto-increment, or add a shortcut after a counter. Add @complete to finish at the goal. Otherwise click once more. Right-click to adjust manually.' },
+        { 'Defeats', 'Crabs 0/20 @kill:Robber_Crab @credit:party\n@kill counts any monster. Credit options are self, pet (you and your pet), party or alliance.' },
+        { 'Synthesis', 'Practice 0/25 @synth\nUse @synth:success, @synth:hq or @synth:failure to filter attempts. Success includes HQ.' },
+        { 'Items', 'Make ingots 0/36 @craft:Iron_Ingot\nFarm silk 0/12 @obtain:Silk_Thread\nType part of a name after @craft:, @obtain: or @wsp: or in the item filter. Click a match to insert its ID.\nCount units by default. Add @count:events for batches. Inventory gains include purchases and trades.' },
+        { 'WS points (estimated)', 'Trials 0/300 @wsp:Gun_of_Trials\nA landed WS adds 1. Closing a level 1, 2 or 3 skillchain gives 2, 3 or 5 total. Use the current main or ranged item to filter. Check XP eligibility and enter previous points yourself.' },
+    },
     { 'Calendar',
         { 'Time of day', '@night       18:00-06:00\n@dusktodawn  17:00-07:00\nCombine with a day or moon phase, e.g. Fish @fullmoon @night.' },
         { 'Vana time', 'Visit NPC @18:00VT sets a one-time alarm. Night shift @18:00-06:00VT repeats each game night until completed.' },
@@ -439,7 +694,7 @@ local infoPages = {
     },
     { 'Controls',
         { 'Add or cancel', 'Press Enter to save or Escape to cancel. Click + for timer and alert options.' },
-        { 'Auto-clear', 'The row darkens from left to right until the task clears. Right-click and choose Keep completed to stop it. Set the delay for new completions in Options > Display.' },
+        { 'Auto-clear', 'The row stays in place and darkens until it clears. Right-click and choose Keep completed to stop it. Set the delay for new completions in Options > Display.' },
         { 'Complete or delete', 'Click a regular task or full counter to complete. Clicking a completed task deletes it. Right-click to restore, edit or delete.' },
         { 'Reorder', 'Drag the :: handle. With completed tasks last, move tasks within their group.' },
         { 'Position', 'Drag the title to move the list. Use Options > Display to lock it or change the expansion direction. The header button collapses or expands the list.' },
@@ -479,7 +734,7 @@ local flags = bit.bor(ImGuiWindowFlags_NoDecoration, ImGuiWindowFlags_NoMove,
     ImGuiWindowFlags_NoSavedSettings, ImGuiWindowFlags_NoFocusOnAppearing,
     ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoNav)
 local function refresh(ui, cfg)
-    if not ui.rows then ui.rows, ui.active = tasks.view(cfg, ui.hidden) end
+    if not ui.rows then ui.rows, ui.active, ui.boundary = tasks.view(cfg, ui.hidden) end
 end
 
 function hud.render(ui, cfg, save, now)
@@ -494,7 +749,7 @@ function hud.render(ui, cfg, save, now)
     im.PushStyleColor(ImGuiCol_ButtonHovered, { tint[1], tint[2], tint[3], 0.20 })
     im.PushStyleColor(ImGuiCol_ButtonActive, { tint[1], tint[2], tint[3], 0.30 })
     im.PushStyleColor(ImGuiCol_Separator, { tint[1], tint[2], tint[3], 0.22 })
-    im.PushStyleColor(ImGuiCol_FrameBg, { 0, 0, 0, 0.30 })
+    im.PushStyleColor(ImGuiCol_FrameBg, mix(bg, c.text, 0.10))
     im.PushStyleColor(ImGuiCol_CheckMark, tint)
     im.PushStyleVar(ImGuiStyleVar_WindowPadding, { cfg.padding, cfg.padding })
     im.PushStyleVar(ImGuiStyleVar_WindowRounding, 8)
@@ -540,7 +795,7 @@ end
 
 local function check(cfg, key, label, save)
     local value = { cfg[key] }
-    if im.Checkbox(label, value) then
+    if checkbox(label, value) then
         cfg[key] = value[1]
         save()
     end
@@ -565,6 +820,7 @@ local palette = {
     { 'warning', 'Warning', { 1, 0.79, 0.37, 1 } },
     { 'due', 'Overdue', { 1, 0.43, 0.42, 1 } },
     { 'task_bg', 'Task background', { 0.45, 0.89, 0.79, 0.08 }, true },
+    { 'counter_fill', 'Counter progress', { 0.22, 0.68, 0.64, 0.26 }, true },
     { 'remaining', 'Time remaining', { 0.58, 0.60, 0.63, 0.32 }, true },
     { 'elapsed', 'Time elapsed', { 0.064, 0.075, 0.09, 0.898 }, true },
     { 'divider', 'Divider', { 0.72, 0.79, 0.86, 0.58 }, true },
@@ -629,6 +885,8 @@ function hud.settings(ui, cfg, save)
                 if im.Button('History / all tasks') then ui.journal[1] = true end
                 check(cfg, 'visible', 'Show list', save)
                 check(cfg, 'locked', 'Lock position', save)
+                check(cfg, 'progress_fill', 'Show counter progress fill', save)
+                check(cfg, 'progress_flash', 'Highlight automatic increments', save)
                 check(cfg, 'group_done', 'Completed tasks last', save)
                 check(cfg, 'auto_clear', 'Auto-clear completed tasks', function()
                     if not cfg.auto_clear then

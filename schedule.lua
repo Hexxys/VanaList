@@ -1,4 +1,5 @@
 -- Calendar boundaries follow Hexxys' VanaClock. All durations are Earth seconds.
+local rules = require('rules')
 local S = {}
 local day = 3456
 -- Reuse the explicit VT parser so aliases share its boundary and overlap rules.
@@ -42,13 +43,17 @@ end
 function S.parse(title)
     if title:match('%s%-%-$') then return title:sub(1,-4), {} end
     local opts, seen, duration = {}, {}
-    local original = title
+    local suffix = ''
     while title ~= '' do
         local token = title:match('%S+$')
         local lower = token:lower()
         local arg = lower:sub(2)
-        local key, value
-        if lower:match('^@%d[%ddhms]*$') then
+        local key, value, extra = rules.token(token)
+        local rule = key ~= nil
+        if rule then
+            if not value then return nil, extra end
+            if key == 'tracker' then opts.subject = extra end
+        elseif lower:match('^@%d[%ddhms]*$') then
             key, duration = 'duration', arg
         elseif lower:match('^@job:') then
             key, value = 'job', arg:sub(5):upper()
@@ -79,17 +84,19 @@ function S.parse(title)
             if value > opts.goal or opts.goal < 1 or opts.goal > 999999 then return nil, 'Use progress like 0/12.' end
         else break end
         if seen[key] then return nil, 'Use each shortcut once.' end
+        if not rule and key ~= 'duration' and key ~= 'progress' then suffix = ' ' .. token .. suffix end
         seen[key], opts[key] = true, value
         title = title:sub(1, -#token-1):gsub('%s+$','')
     end
     if opts.only and not (opts.job or opts.zone) then return nil, 'Use @only with @job or @zone.' end
-    opts.suffix = original:sub(#title+1):gsub('%s+@%d[%ddDhHmMsS]*%f[%s%z]', '')
-    if opts.goal then opts.suffix = opts.suffix:gsub('%s+%d+/%d+%f[%s%z]', '') end
+    local errorText = rules.validate(opts)
+    if errorText then return nil, errorText end
+    opts.suffix = suffix
     return title, opts, duration
 end
 
 function S.describe(t)
-    return t.title .. (t.suffix or '') .. (t.goal and (' %d/%d'):format(t.progress,t.goal) or '')
+    return t.title .. (t.suffix or '') .. rules.format(t) .. (t.goal and (' %d/%d'):format(t.progress,t.goal) or '')
 end
 
 function S.matches(t, ctx)
