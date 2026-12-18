@@ -25,7 +25,22 @@ Click **Info** beside **Options** for timer shorthand, controls and slash comman
 - **Colors** — Under **Options > Colors**, click a swatch to open the picker. **Original** restores the color from when you opened it. **Default** restores just that element to its factory color. Task background, time remaining, time elapsed and divider each have their own color and opacity.
 - **Customize** — Click Options or type `/todo`. Adjust the width, visible rows, font scale, padding, opacity, colors and warning threshold. Choose when to hide the HUD and set default alerts for new timers.
 
-Timers use the computer clock and accept whole days, hours, minutes and seconds, up to 365 days. Upcoming deadlines turn amber during the warning period, then red when due. Expiration leaves the task open. Each timer alerts once, even with the list hidden or collapsed. Completed tasks suppress alerts. Restoring an overdue task can trigger its pending alert. Logging out does not pause time. Overdue alerts are delivered the next time you play that character.
+Timers use the computer clock and accept whole days, hours, minutes and seconds, up to 365 days. Upcoming deadlines turn amber during the warning period, then red when due. Expiration leaves the task open. Each one-time timer alerts once, even with the list hidden or collapsed. Completed tasks suppress alerts. Restoring an overdue task can trigger its pending alert. Logging out does not pause time. Overdue one-time alerts are delivered the next time you play that character.
+
+## Recurring reminders
+
+Enter `Christmas event @midnight @repeat @sound` to chime at every Vana'diel midnight. Leave it open. Each reset advances the countdown to the next game day (57 minutes and 36 seconds in real time). You can also choose **+**, insert **Midnight (VT)**, check **Repeat** and **Sound**, then click **Add**.
+
+| Shortcut | Result |
+| --- | --- |
+| `Check NPC @midnight` | One alarm at 00:00 VT, equivalent to `@00:00VT`. |
+| `Fishing @18:00VT @repeat @chat` | Chat reminder at 18:00 every game day. |
+| `Break @30m @repeat @sound @chat` | Chime and chat every 30 real minutes, measured from when you started the timer. |
+
+- **Repeat** requires a duration or a single VT time. A weekday or moon phase can narrow the matching days. Windows such as `@night` already recur. Use `@daily` separately to reopen completed tasks at local midnight.
+- **@sound** and **@chat** enable the corresponding channel for this task only. Both defaults remain off. Right-click **Edit / timer** to change them later.
+- **↻** (or **[R]**) marks an open repeating task. Right-click **Pause reminders** to mute it. **Resume reminders** returns to the original schedule. Progress tracking has its own pause control. Completing or deleting the task stops the alerts. Reminders do not reset counters or create history entries.
+- Repeats skip missed occurrences on login. The HUD can be hidden or collapsed. Ashita checks timers on rendered frames, so if minimizing the game stops rendering, a chime can be delayed until frames resume. Try `Test @10s @repeat @sound` while working in another window to check background audio.
 
 ## Context and progress
 
@@ -102,6 +117,7 @@ Use one duration or one calendar schedule per task. Replace or remove calendar s
 Open **History** in the header, **Options > Display > History / all tasks**, or `/vl history`. The header shortcut appears when there is room. Search by name, tag or condition. **All tasks** includes hidden and waiting entries.
 
 - **Restore** reopens an entry and removes it from history. **Repeat** creates a fresh copy, resets progress and restarts saved timers. Tasks created before v1.2 have no stored duration to repeat.
+- **All tasks > Clear all tasks** asks for confirmation with a count. It clears every task for this character, including hidden, paused, completed and parked daily rows, regardless of the search filter. Open tasks enter History as deletions. Completed tasks keep their existing history records. The normal history limit applies, so older entries can be lost.
 - **Forget** removes a history entry. **Clear history** asks for confirmation. Neither action changes live tasks.
 - History stores the latest 100 completions and open-task deletions per character by default. Change the limit to 1 to 500 and click **Apply limit**. Older entries beyond that limit are discarded.
 - Auto-clear keeps the completion record. Use `/vl undo` to recover the latest entry. History begins when you upgrade.
@@ -135,4 +151,4 @@ Ashita saves tasks and preferences under `config/addons/vanalist/<character>_<se
 
 Run `luajit tests/run.lua` from the project root for offline regression tests. The tests simulate Ashita events and ImGui interactions. In-game checks should include keyboard focus while typing, drag and scroll behavior, zoning, character changes, and the sound and chat reminders.
 
-Pushing a tag such as `v1.3.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.
+Pushing a tag such as `v1.4.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.

@@ -1,5 +1,6 @@
 -- Run from the project root with LuaJIT. No game installation required.
 dofile('tests/context.lua')
+dofile('tests/reminders.lua')
 dofile('tests/tracking.lua')
 local tasks = require('tasks')
 assert(tasks.duration('1D 2h 3m4s') == 93784)
@@ -548,7 +549,7 @@ command('/todo history')
 -- Exercise the actual editor, packet callback, batched save and completion path.
 render({click='+##timer', ['##title']='Practice', toggle='Enabled'})
 render({toggle='Auto-increment', width=400, captions={}})
-local fields='Task,Shortcut,Timer,Notify,Counter,Progress,Event,Monster,Credit,At goal'
+local fields='Task,Shortcut,Timer,Notify,Schedule,Counter,Progress,Event,Monster,Credit,At goal'
 assert(table.concat(frame.captions,','):find(fields,1,true))
 assert(frame.progressGap == 12)
 render({width=260, captions={}})
@@ -622,6 +623,47 @@ for _,text in ipairs({'@kill:Gun','Look@wsp:Gun','@wsp:Gun ','@wsp:Gun @complete
     assert(not frame.suggestion and frame.draft==text)
 end
 AshitaCore=oldCore
+-- Exercise both input paths and the actual reminder menu with the HUD hidden.
+render({escape=true,typing='##title'})
+render({click='+##timer',['##title']='Break',toggle='Repeat'})
+render({['##duration']='5s',toggle='Sound',click='Add'})
+local reminder=cfg.tasks[#cfg.tasks]
+assert(reminder.title=='Break' and reminder.recurring and reminder.duration==5)
+local reminderKey='task'..reminder.id
+render({id=reminderKey,menu='Pause reminders'})
+assert(reminder.remindersPaused)
+render({id=reminderKey,menu='Resume reminders'})
+assert(not reminder.remindersPaused)
+render({id=reminderKey,menu='Edit / timer'})
+render({click='Save'})
+assert(reminder.recurring and reminder.duration==5)
+render({id=reminderKey,menu='Complete'})
+assert(reminder.done)
+cfg.chat,cfg.sound=false,false
+assert(command('/vl add Chime @5s @repeat @sound'))
+local chime=cfg.tasks[#cfg.tasks]
+assert(chime.recurring and chime.sound and not chime.chat and not cfg.sound)
+local before=sounds
+command('/vl hide')
+-- Slash commands use os.time, while this harness supplies a synthetic frame clock.
+chime.due=math.floor(now)+5
+render()
+now=now+5
+render()
+render()
+assert(sounds==before+1)
+now=now+5
+render()
+assert(sounds==before+2)
+command('/vl history')
+render({click='Clear all tasks'})
+local total = #cfg.tasks
+render({click='Cancel'})
+render({click='Confirm clear all'})
+assert(total>0 and #cfg.tasks==total)
+render({click='Clear all tasks'})
+render({click='Confirm clear all'})
+assert(#cfg.tasks==0 and #cfg.history>0)
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy
     { id = 2, done = true, clear_at = now },
