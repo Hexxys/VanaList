@@ -510,7 +510,7 @@ local function row(ui, cfg, task, save, now, height, hovered)
     context(ui, cfg, task, save)
     if clicked and not ui.drag then
         if task.ringing then
-            task.ringing = nil
+            tasks.acknowledge(cfg, task, ui.now)
         elseif task.done then
             tasks.remove(cfg, task.id)
         elseif task.goal and task.progress < task.goal then
@@ -734,7 +734,7 @@ local infoPages = {
           'd = days    h = hours    m = minutes    s = seconds\n@45s     @15m     @2h30m     @1d12h\nUse whole numbers from 1 second to 365 days. Keep the shorthand together without spaces.' },
         { 'Change a timer',
           'Right-click a task and choose Edit / timer. Adding a new @duration restarts the timer. Leave the timer blank to keep it, or click Remove and save. Use only one timer per task.' },
-        { 'Alarms', 'Try Christmas event @midnight @repeat @alarm. Use @alarm instead of @sound to chime until clicked. The first click only silences the alarm. Change the interval in Options > Timers.' },
+        { 'Alarms', 'Try Christmas event @midnight @repeat @alarm. Use @alarm instead of @sound to chime until clicked. Click to silence and start the next repeat. Vana times stay on the game clock. Uncheck Wait for acknowledgement under Options > Timers for fixed intervals.' },
         { 'Reminders',
           'Use @sound or @chat to enable alerts for one task, or choose them under +. Both default to off under Options > Timers. Timers keep running while logged out.' },
     },
@@ -1000,6 +1000,8 @@ function hud.settings(ui, cfg, save)
                 check(cfg, 'chat', 'Notify in chat', save)
                 check(cfg, 'sound', 'Play chime', save)
                 slider(ui, cfg, 'alarm_interval', 'Alarm interval', 2, 60, '%d seconds')
+                check(cfg, 'wait_for_ack', 'Wait for acknowledgement', save)
+                hint('Start the next interval when you silence a repeating alarm. Vana times stay on the game clock.')
                 slider(ui, cfg, 'warning', 'Warning', 0, 3600, '%d seconds')
                 if im.Button('Preview chime') then ashita.misc.play_sound(addon.path .. '\\chime.wav') end
                 im.EndTabItem()
@@ -1055,7 +1057,10 @@ local function journalRows(ui, cfg, save, now, archive)
                         or (ui.hidden[task.id] and 'Waiting' or 'Open'))
                     im.TextColored(cfg.colors.muted, '#' .. task.id .. '   ' .. status)
                     if task.ringing then
-                        if im.SmallButton('Silence') then task.ringing, changed = nil, true end
+                        if im.SmallButton('Silence') then
+                            tasks.acknowledge(cfg, task, ui.now)
+                            changed = true
+                        end
                         im.SameLine()
                     end
                     if not task.parked then

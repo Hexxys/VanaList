@@ -75,7 +75,8 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now, recurring, alarm)
         cfg.next_id = cfg.next_id + 1
         table.insert(cfg.tasks, task)
     end
-    if not alarm or seconds ~= nil then task.ringing = nil end
+    if task.ringing and not alarm then tasks.acknowledge(cfg, task, now) end
+    if seconds ~= nil then task.ringing = nil end
     task.alarm = alarm
     if task.tracker ~= opts.tracker then task.paused = nil end
     if task.daily and not opts.daily then task.tomorrow, task.parked = nil, nil end
@@ -155,6 +156,21 @@ local function skipMissed(t, now)
         t.nextVT = schedule.window(t, raw + 1)
     elseif t.due <= now then
         t.due = nextDue(t, now)
+    end
+end
+
+-- Both the task row and History > All tasks acknowledge the same occurrence.
+function tasks.acknowledge(cfg, t, now)
+    if not t.ringing then return end
+    t.ringing = nil
+    if not t.recurring then return end
+    now = math.floor(now)
+    if cfg.wait_for_ack ~= false and t.duration then
+        t.due = now + t.duration
+    else
+        -- Absolute game times always stay aligned. Also handle an overdue
+        -- interval if the preference changed while this alarm was sounding.
+        skipMissed(t, now)
     end
 end
 
@@ -337,7 +353,11 @@ function tasks.tick(cfg, now, ctx, notify, ui)
             if match and not t.wasMatching and not (t.startVT or t.weekday or t.moon or t.due > 0) then alert = 'Available' end
             if t.only and t.wasMatching ~= match then t.wasMatching, changed = match, true end
         end
-        if not t.done and (t.moon or t.weekday or t.startVT) then
+        -- Hold the fired deadline while ringing, including across a reload.
+        -- Muted or missed occurrences still advance without requiring a click.
+        local wait = cfg.wait_for_ack ~= false and t.alarm and t.recurring
+        local held = wait and t.ringing
+        if not t.done and not held and (t.moon or t.weekday or t.startVT) then
             local start, finish
             if t.startVT and not t.endVT then
                 if not t.at then t.at, changed = schedule.window(t,ctx.raw), true end
@@ -348,28 +368,30 @@ function tasks.tick(cfg, now, ctx, notify, ui)
                     if onTime and not hidden[t.id] and not t.remindersPaused then
                         alert = 'Due'
                     end
-                    start = schedule.window(t, ctx.raw + 1)
-                    t.nextVT, changed = start, true
+                    if not (wait and alert) then
+                        start = schedule.window(t, ctx.raw + 1)
+                        t.nextVT, changed = start, true
+                    end
                 end
             else
                 start, finish = schedule.window(t,ctx.raw)
             end
             local active = ctx.raw >= start
             windows[t.id] = {active = active, left = (active and finish or start) - ctx.raw, point = not finish}
-            if active and not hidden[t.id] and t.alertEnd ~= (finish or start) then
+            if not t.recurring and active and not hidden[t.id] and t.alertEnd ~= (finish or start) then
                 t.alertEnd, changed, alert = finish or start, true, finish and 'Active' or 'Due'
             end
         end
         -- Advance muted and hidden reminders too. Reconstruct the next
         -- interval from the saved deadline on load without writing every second.
-        if not t.done and t.recurring and t.duration and t.due <= now then
-            if not t.remindersPaused and (ui.ticking or (now - t.due) % t.duration == 0) then
+        if not t.done and not held and t.recurring and t.duration and t.due <= now then
+            if not hidden[t.id] and not t.remindersPaused and (ui.ticking or (now - t.due) % t.duration == 0) then
                 alert = 'Due'
             end
-            t.due = nextDue(t, now)
+            if not (wait and alert) then t.due = nextDue(t, now) end
         end
         if not t.done and not hidden[t.id] then
-            if not t.notified and t.due > 0 and t.due <= now then
+            if not t.recurring and not t.notified and t.due > 0 and t.due <= now then
                 t.notified, changed, alert = true, true, 'Due'
             end
             if t.alarm and not t.remindersPaused and (alert or t.ringing) then

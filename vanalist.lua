@@ -21,7 +21,7 @@ local cfg = settings.load(T{
     x = 30, y = 160, visible = true, collapsed = false, locked = false,
     progress_fill = true, progress_flash = true,
     auto_clear = true, clear_delay = 30,
-    grow_up = false, group_done = true, chat = false, sound = false, alarm_interval = 10, warning = 300,
+    grow_up = false, group_done = true, chat = false, sound = false, alarm_interval = 10, wait_for_ack = true, warning = 300,
     hide_while_zoning = true, hide_while_cutscene = true,
     hide_while_map = true, hide_while_chat = false,
     width = 330, rows = 7, scale = 1, opacity = 0.90, padding = 10,

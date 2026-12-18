@@ -1,6 +1,6 @@
 local tasks = require('tasks')
 local epoch, day = 1009810800, 3456
-local cfg = {tasks={},history={},next_id=1,alarm_interval=5}
+local cfg = {tasks={},history={},next_id=1,alarm_interval=5,wait_for_ack=false}
 local ui = {}
 local function put(title)
     return tasks.put(cfg, nil, title, nil, false, true, epoch+1)
@@ -58,4 +58,34 @@ tick(day*4+15)
 assert(chimes==7)
 assert(tasks.put(cfg,interval.id,'Switch @sound',nil,false,false,epoch+day*4+15,true,true))
 assert(interval.sound and not interval.alarm and not interval.ringing)
+-- A late acknowledgement starts a full new interval, even after reload.
+cfg,ui,chimes,announcements={tasks={},history={},next_id=1},{},0,0
+local held=assert(put('Tea @30s @repeat @alarm'))
+tick(1)
+tick(31)
+tick(61)
+ui={}
+tick(100)
+assert(held.ringing and held.due==epoch+31 and announcements==1 and chimes==3)
+tasks.acknowledge(cfg,held,epoch+101)
+assert(not held.ringing and held.due==epoch+131)
+tasks.acknowledge(cfg,held,epoch+110)
+tick(130)
+assert(not held.ringing and announcements==1)
+tick(131)
+assert(held.ringing and announcements==2)
+tasks.remove(cfg,held.id)
+local midnight=assert(put('Reset @midnight @repeat @alarm'))
+tick(day)
+assert(midnight.ringing and not midnight.nextVT)
+tick(day*2+12)
+assert(not midnight.nextVT and announcements==3)
+tasks.acknowledge(cfg,midnight,epoch+day*2+12)
+assert(midnight.nextVT==day*3 and midnight.at==day)
+tick(day*3-1)
+assert(ui.windows[midnight.id].left==1 and not midnight.ringing)
+tick(day*3)
+assert(midnight.ringing and announcements==4)
+tasks.acknowledge(cfg,midnight,epoch+day*3)
+assert(midnight.nextVT==day*4)
 print('Alarm schedule, cadence, conflict, context, history and lifecycle tests passed.')

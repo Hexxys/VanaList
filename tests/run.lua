@@ -679,7 +679,8 @@ command('/vl collapse')
 render({click='Clear'})
 render({click='Confirm clear all'})
 assert(#cfg.tasks==0 and #cfg.history>0)
--- First click acknowledges the ringing task without changing the next deadline.
+-- Repeating alarms wait for the click by default.
+assert(cfg.wait_for_ack == true)
 command('/vl show')
 command('/vl expand')
 render({['##title']='Event 0/3 @30s @repeat @alarm @chat',enter='##title'})
@@ -690,18 +691,34 @@ local noise, lines = sounds, #messages
 now=now+30
 render()
 assert(alarm.ringing and sounds==noise+1 and #messages==lines+1)
-local nextAlarm=alarm.due
+assert(alarm.due==math.floor(now))
 now=now+10
 render()
 assert(sounds==noise+2 and #messages==lines+1)
 render({click='##task',id=key})
-assert(not alarm.ringing and not alarm.done and alarm.progress==0 and alarm.due==nextAlarm)
+assert(not alarm.ringing and not alarm.done and alarm.progress==0 and alarm.due==math.floor(now)+30)
 now=now+10
 render({click='##task',id=key})
 assert(sounds==noise+2 and alarm.progress==1)
-now=now+10
+now=now+20
 render()
 assert(alarm.ringing and sounds==noise+3)
+command('/vl history')
+now=now+7
+render({['##search']='Event',id='entry1',small='Silence'})
+assert(not alarm.ringing and alarm.due==math.floor(now)+30)
+command('/vl history')
+render({click='Options'})
+render({toggle='Wait for acknowledgement'})
+assert(cfg.wait_for_ack==false)
+render({click='Options'})
+now=now+30
+render()
+local fixedDeadline=math.floor(now)+30
+assert(alarm.ringing and alarm.due==fixedDeadline)
+now=now+7
+render({click='##task',id=key})
+assert(not alarm.ringing and alarm.due==fixedDeadline)
 render({id=key,menu='Complete'})
 assert(alarm.done and not alarm.ringing)
 render({click='+##timer',['##title']='Alarm test',['##duration']='3s',toggle='Sound'})

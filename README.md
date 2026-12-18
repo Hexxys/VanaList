@@ -8,10 +8,11 @@ A compact task list for Ashita v4. Track errands, count kills or crafts, and get
 
 ## New in v1.5.0
 
-Use `Christmas event @midnight @repeat @alarm` to chime at each Vana'diel midnight and keep chiming until you click the task. The first click silences the current alarm. It leaves the next midnight scheduled, keeps the task open and preserves counter progress. A later click works as usual.
+Use `Christmas event @midnight @repeat @alarm` to chime at each Vana'diel midnight and keep chiming until you click the task. The first click silences the current alarm. It schedules the next midnight, keeps the task open and preserves counter progress. A later click works as usual.
 
 - Choose **Sound** (`@sound`) for one chime or **Alarm** (`@alarm`) for repeated chimes in the **+** editor. Use one audio mode per task. Add `@chat` for a single chat notice when the alarm starts.
 - **Options > Timers > Alarm interval** defaults to 10 seconds. Adjust it from 2 to 60 seconds for this character.
+- **Options > Timers > Wait for acknowledgement** is on by default for repeating alarms. With `Break @30m @repeat @alarm`, silencing the alarm at 2:05 starts a fresh 30 minutes, so the next alert is at 2:35. Uncheck it to keep the original cadence. For `@midnight` and other fixed Vana times, acknowledging selects the next matching game time and skips any missed resets. Regular `@sound` reminders are unaffected.
 - **Repeat** (`@repeat`) schedules future occurrences. **Alarm** controls how long each alert rings. For a one-time test, enter `Check oven @10s @alarm`.
 - Look for **Silence** on the ringing row. Click the row or use **History > All tasks > Silence**. An unacknowledged alarm resumes after reloading. Pausing reminders, completing the task or deleting it stops the alarm.
 
