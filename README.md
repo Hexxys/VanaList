@@ -1,6 +1,8 @@
 # VanaList
 
-![VanaList HUD showing task counters, timed reminders and a completed task](docs/vanalist.png)
+<p align="center">
+  <img src="docs/vanalist.png" alt="VanaList HUD showing task counters, timed reminders and a completed task">
+</p>
 
 A compact task list for Ashita v4. Track errands, count kills or crafts, and get reminders on real-world or Vana’diel time. Each character has a separate list, history and HUD layout.
 
