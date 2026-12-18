@@ -31,7 +31,7 @@ function tasks.find(cfg, id)
 end
 
 -- Resolve all suffixes before mutating an existing task.
-function tasks.put(cfg, id, title, seconds, chat, sound, now)
+function tasks.put(cfg, id, title, seconds, chat, sound, now, recurring)
     title = title:gsub('[%c]', ' '):match('^%s*(.-)%s*$')
     if #title > 500 then return nil, 'Use up to 500 bytes including shortcuts.' end
     local opts, duration
@@ -51,9 +51,19 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now)
     if seconds and (seconds < 0 or seconds > maxSeconds or seconds % 1 ~= 0) then
         return nil, 'Timers must be between 1 second and 365 days.'
     end
-    local task
+    local task = id and tasks.find(cfg, id)
+    recurring = opts.recurring or recurring or nil
+    if recurring then
+        if opts.daily then return nil, 'Choose @repeat or @daily.' end
+        if calendar and (not opts.startVT or opts.endVT) then
+            return nil, 'Windows already repeat. Remove @repeat.'
+        end
+        local interval = seconds or (task and task.duration)
+        if not calendar and (not interval or interval <= 0) then
+            return nil, 'Repeat needs a duration or Vana time.'
+        end
+    end
     if id then
-        task = tasks.find(cfg, id)
         if not task then return nil, 'This task no longer exists.' end
     else
         task = { id = cfg.next_id, done = false, due = 0, notified = false }
@@ -65,9 +75,10 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now)
     if task.zone ~= opts.zone or task.job ~= opts.job or task.only ~= opts.only then
         task.triggered, task.wasMatching = nil, nil
     end
-    if task.startVT ~= opts.startVT or task.endVT ~= opts.endVT or task.moon ~= opts.moon
+    if task.recurring ~= recurring then task.remindersPaused = nil end
+    if task.recurring ~= recurring or task.startVT ~= opts.startVT or task.endVT ~= opts.endVT or task.moon ~= opts.moon
         or task.weekday ~= opts.weekday then
-        task.at, task.alertEnd = nil, nil
+        task.at, task.alertEnd, task.nextVT = nil, nil, nil
     end
     if calendar then
         seconds = 0
@@ -78,7 +89,11 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now)
     for _, key in ipairs({'job','zone','daily','only','category','progress','goal','moon','weekday','startVT','endVT','suffix','tracker','subject','credit','countMode','autoFinish'}) do
         task[key] = opts[key]
     end
-    task.title, task.chat, task.sound = title, chat, sound
+    if recurring and not calendar and not task.recurring and not seconds and task.due <= now then
+        seconds = task.duration
+    end
+    task.recurring = recurring
+    task.title, task.chat, task.sound = title, opts.chat or chat, opts.sound or sound
     if seconds then
         task.duration = seconds > 0 and seconds or nil
         task.due = seconds > 0 and now + seconds or 0
@@ -111,12 +126,34 @@ end
 
 local function resetCycle(task, now)
     task.eventId, task.paused = nil, nil
+    task.remindersPaused, task.nextVT = nil, nil
     task.done, task.notified = false, false
     task.parked, task.tomorrow, task.triggered, task.wasMatching = nil, nil, nil, nil
     task.at, task.alertEnd = nil, nil
     if task.goal then task.progress = 0 end
     task.due = task.duration and now + task.duration or 0
     tasks.keep(task)
+end
+
+-- Preserve the original cadence even after several missed intervals.
+local function nextDue(t, now)
+    return t.due + (math.floor((now - t.due) / t.duration) + 1) * t.duration
+end
+
+local function skipMissed(t, now)
+    if not t.recurring then return end
+    if t.startVT then
+        local raw = schedule.context(math.floor(now)).raw
+        t.nextVT = schedule.window(t, raw + 1)
+    elseif t.due <= now then
+        t.due = nextDue(t, now)
+    end
+end
+
+function tasks.toggleReminders(t, now)
+    if not t.recurring or t.done then return end
+    if t.remindersPaused then skipMissed(t, now) end
+    t.remindersPaused = not t.remindersPaused
 end
 
 function tasks.recover(cfg, entry, repeatTask, now)
@@ -133,6 +170,7 @@ function tasks.recover(cfg, entry, repeatTask, now)
         resetCycle(item, now)
     else
         item.done, item.parked, item.tomorrow, item.eventId = false, nil, nil, nil
+        skipMissed(item, now)
         tasks.keep(item)
         for i, v in ipairs(cfg.history) do
             if v == entry then table.remove(cfg.history, i); break end
@@ -155,6 +193,7 @@ function tasks.setDone(cfg, task, done, now)
             task.tomorrow = os.time({year=d.year, month=d.month, day=d.day+1, hour=0})
         end
     else
+        skipMissed(task, now)
         task.parked, task.tomorrow = nil, nil
         for i, entry in ipairs(cfg.history or {}) do
             if entry.eventId == task.eventId and entry.kind == 'Completed' then table.remove(cfg.history, i); break end
@@ -215,6 +254,14 @@ function tasks.remove(cfg, id)
         local task = table.remove(cfg.tasks, index)
         if not task.done then record(cfg, task, os.time(), 'Deleted') end
         return task
+    end
+end
+
+-- Remove parked daily tasks too. Completed rows already have a history entry.
+function tasks.clearAll(cfg, now)
+    for i = #cfg.tasks, 1, -1 do
+        local task = table.remove(cfg.tasks)
+        if not task.done then record(cfg, task, now, 'Deleted') end
     end
 end
 
@@ -283,7 +330,16 @@ function tasks.tick(cfg, now, ctx, notify, ui)
             local start, finish
             if t.startVT and not t.endVT then
                 if not t.at then t.at, changed = schedule.window(t,ctx.raw), true end
-                start = t.at
+                -- Keep t.at as the first activation for automatic counter eligibility.
+                start = t.nextVT or t.at
+                if t.recurring and start <= ctx.raw then
+                    local onTime = ui.ticking or schedule.window(t, ctx.raw) == ctx.raw
+                    if onTime and not hidden[t.id] and not t.remindersPaused then
+                        alert = 'Due'
+                    end
+                    start = schedule.window(t, ctx.raw + 1)
+                    t.nextVT, changed = start, true
+                end
             else
                 start, finish = schedule.window(t,ctx.raw)
             end
@@ -292,6 +348,14 @@ function tasks.tick(cfg, now, ctx, notify, ui)
             if active and not hidden[t.id] and t.alertEnd ~= (finish or start) then
                 t.alertEnd, changed, alert = finish or start, true, finish and 'Active' or 'Due'
             end
+        end
+        -- Advance muted and hidden reminders too. Reconstruct the next
+        -- interval from the saved deadline on load without writing every second.
+        if not t.done and t.recurring and t.duration and t.due <= now then
+            if not t.remindersPaused and (ui.ticking or (now - t.due) % t.duration == 0) then
+                alert = 'Due'
+            end
+            t.due = nextDue(t, now)
         end
         if not t.done and not hidden[t.id] then
             if not t.notified and t.due > 0 and t.due <= now then
@@ -304,7 +368,7 @@ function tasks.tick(cfg, now, ctx, notify, ui)
         for id in pairs(hidden) do if not ui.hidden[id] then ui.rows = nil; break end end
         for id in pairs(ui.hidden) do if not hidden[id] then ui.rows = nil; break end end
     end
-    ui.hidden, ui.windows = hidden, windows
+    ui.hidden, ui.windows, ui.ticking = hidden, windows, true
     return changed
 end
 

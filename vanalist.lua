@@ -1,6 +1,6 @@
 addon.name = 'vanalist'
 addon.author = 'Hexxys'
-addon.version = '1.3.0'
+addon.version = '1.4.0'
 addon.desc = 'A per-character task list with optional countdowns and reminders.'
 
 require('common')
@@ -135,7 +135,7 @@ end)
 
 ashita.events.register('d3d_present', 'vanalist_frame', function()
     ui.enterSubmitted = false
-    if not settings.logged_in then hud.releaseCursor(ui); return end
+    if not settings.logged_in then ui.ticking, lastTick = nil, nil; hud.releaseCursor(ui); return end
     items.step()
     ui.now = gettime()
     local now = math.floor(ui.now)

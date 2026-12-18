@@ -5,6 +5,7 @@ local commands = {}
 
 local help = {
     '/todo add <task> [@6m30s or --timer 1h30m]   |   /todo list',
+    '/todo add Christmas event @midnight @repeat @sound   |   @30m @repeat @chat',
     '/todo done <id>   |   restore <id>   |   delete <id>   |   clear completed',
     '/todo show   |   hide   |   collapse   |   expand   |   lock   |   unlock',
     '/todo history   |   undo   |   progress <id> <count>',
@@ -60,6 +61,7 @@ function commands.handle(e, cfg, ui, save, message, loggedIn)
         local now = os.time()
         for _, task in ipairs(rows) do
             local timer = not task.done and task.due > 0 and ('  ' .. tasks.remaining(task.due - now)) or ''
+            if not task.done and task.remindersPaused then timer = '  Paused' end
             message(('#%d [%s] %s%s'):format(task.id, task.done and 'x' or ' ', schedule.describe(task), timer))
         end
         return

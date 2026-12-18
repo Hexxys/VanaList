@@ -4,6 +4,7 @@ local S = {}
 local day = 3456
 -- Reuse the explicit VT parser so aliases share its boundary and overlap rules.
 S.periods = {
+    ['@midnight'] = '00:00',
     ['@dusktodawn'] = '17:00-07:00',
     ['@night'] = '18:00-06:00',
 }
@@ -61,6 +62,10 @@ function S.parse(title)
         elseif lower:match('^@zone:') then
             key, value = 'zone', arg:sub(6):gsub('_',' ')
             if value == '' then return nil, 'Use @zone:Jeuno or a zone ID.' end
+        elseif lower == '@repeat' then
+            key, value = 'recurring', true
+        elseif lower == '@chat' or lower == '@sound' then
+            key, value = arg, true
         elseif lower == '@only' or lower == '@daily' then
             key, value = arg, true
         elseif lower == '@fullmoon' or lower == '@newmoon' then
@@ -84,7 +89,7 @@ function S.parse(title)
             if value > opts.goal or opts.goal < 1 or opts.goal > 999999 then return nil, 'Use progress like 0/12.' end
         else break end
         if seen[key] then return nil, 'Use each shortcut once.' end
-        if not rule and key ~= 'duration' and key ~= 'progress' then suffix = ' ' .. token .. suffix end
+        if not rule and key ~= 'chat' and key ~= 'sound' and key ~= 'recurring' and key ~= 'duration' and key ~= 'progress' then suffix = ' ' .. token .. suffix end
         seen[key], opts[key] = true, value
         title = title:sub(1, -#token-1):gsub('%s+$','')
     end
@@ -96,7 +101,7 @@ function S.parse(title)
 end
 
 function S.describe(t)
-    return t.title .. (t.suffix or '') .. rules.format(t) .. (t.goal and (' %d/%d'):format(t.progress,t.goal) or '')
+    return t.title .. (t.suffix or '') .. (t.recurring and ' @repeat' or '') .. rules.format(t) .. (t.goal and (' %d/%d'):format(t.progress,t.goal) or '')
 end
 
 function S.matches(t, ctx)

@@ -1,6 +1,14 @@
 # VanaList
 
-A compact task list for Ashita v4. Keep errands and timed reminders on screen, with a separate list and HUD layout for each character.
+A compact task list for Ashita v4. Track errands, count kills or crafts, and get reminders on real-world or Vana’diel time. Each character has a separate list, history and HUD layout.
+
+## New in v1.4.0
+
+- [Recurring reminders](#recurring-reminders) can chime every Vana’diel midnight or at a fixed interval. Pause and resume them from the right-click menu.
+- Add `@sound` or `@chat` to a task without changing your notification defaults.
+- [Clear all tasks](#history-and-recovery) from **History → All tasks**. Check the count before confirming, since hidden tasks are included.
+
+[Download the latest release](https://github.com/Hexxys/VanaList/releases/latest)
 
 ## Install
 
@@ -25,7 +33,22 @@ Click **Info** beside **Options** for timer shorthand, controls and slash comman
 - **Colors** — Under **Options > Colors**, click a swatch to open the picker. **Original** restores the color from when you opened it. **Default** restores just that element to its factory color. Task background, time remaining, time elapsed and divider each have their own color and opacity.
 - **Customize** — Click Options or type `/todo`. Adjust the width, visible rows, font scale, padding, opacity, colors and warning threshold. Choose when to hide the HUD and set default alerts for new timers.
 
-Timers use the computer clock and accept whole days, hours, minutes and seconds, up to 365 days. Upcoming deadlines turn amber during the warning period, then red when due. Expiration leaves the task open. Each timer alerts once, even with the list hidden or collapsed. Completed tasks suppress alerts. Restoring an overdue task can trigger its pending alert. Logging out does not pause time. Overdue alerts are delivered the next time you play that character.
+Timers use the computer clock and accept whole days, hours, minutes and seconds, up to 365 days. Upcoming deadlines turn amber during the warning period, then red when due. Expiration leaves the task open. Each one-time timer alerts once, even with the list hidden or collapsed. Completed tasks suppress alerts. Restoring an overdue task can trigger its pending alert. Logging out does not pause time. Overdue one-time alerts are delivered the next time you play that character.
+
+## Recurring reminders
+
+Enter `Christmas event @midnight @repeat @sound` to chime at every Vana'diel midnight. Leave it open. Each reset advances the countdown to the next game day (57 minutes and 36 seconds in real time). You can also choose **+**, insert **Midnight (VT)**, check **Repeat** and **Sound**, then click **Add**.
+
+| Shortcut | Result |
+| --- | --- |
+| `Check NPC @midnight` | One alarm at 00:00 VT, equivalent to `@00:00VT`. |
+| `Fishing @18:00VT @repeat @chat` | Chat reminder at 18:00 every game day. |
+| `Break @30m @repeat @sound @chat` | Chime and chat every 30 real minutes, measured from when you started the timer. |
+
+- **Repeat** requires a duration or a single VT time. A weekday or moon phase can narrow the matching days. Windows such as `@night` already recur. Use `@daily` separately to reopen completed tasks at local midnight.
+- **@sound** and **@chat** enable the corresponding channel for this task only. Both defaults remain off. Right-click **Edit / timer** to change them later.
+- **↻** (or **[R]**) marks an open repeating task. Right-click **Pause reminders** to mute it. **Resume reminders** returns to the original schedule. Progress tracking has its own pause control. Completing or deleting the task stops the alerts. Reminders do not reset counters or create history entries.
+- Repeats skip missed occurrences on login. The HUD can be hidden or collapsed. Ashita checks timers on rendered frames, so if minimizing the game stops rendering, a chime can be delayed until frames resume. Try `Test @10s @repeat @sound` while working in another window to check background audio.
 
 ## Context and progress
 
@@ -40,7 +63,7 @@ Type shortcuts at the end of a task, separated by spaces, or use **+ > Insert sh
 | `Check AH @daily` | After completion, reopen at the next local midnight, including after logout. |
 | `Farm silk 0/12 #Crafting` | Left-click to add 1. Reaching 12/12 leaves the task open. Click again to complete it. Right-click to adjust the count, complete early or delete. Search for #Crafting in History or All tasks. |
 
-For daily tasks, auto-clear and bulk clearing hide the current occurrence. Explicit deletion stops recurrence. Keep completed lasts until the next daily reset. New cycles start with zero progress and a fresh timer. Open tasks carry forward without duplicates.
+For daily tasks, auto-clear and `/todo clear completed` hide the current occurrence. Deleting the task or confirming **Clear all tasks** stops recurrence. Keep completed lasts until the next daily reset. New cycles start with zero progress and a fresh timer. Open tasks carry forward without duplicates.
 
 ## Automatic counters
 
@@ -84,6 +107,7 @@ Check the [HorizonXI addon list](https://horizonxi.com/addons) before using a bu
 
 | Example | Behavior |
 | --- | --- |
+| `Event @midnight @repeat @sound` | Chime at 00:00 VT every game day. Omit `@repeat` for a single reset. |
 | `Check NPC @18:00VT` | One-time alarm for the next occurrence. Stays due until completed or rescheduled. |
 | `@night` | 18:00-06:00 VT, across midnight |
 | `@dusktodawn` | 17:00-07:00 VT, including dusk and dawn |
@@ -95,13 +119,14 @@ Both overnight shortcuts follow the [HorizonXI time-of-day table](https://horizo
 
 Calendar calculations use Ashita game time with VanaClock's calendar rules and an Earth-time fallback. VanaClock does not need to be installed. Displayed countdowns use Earth time. A window includes its start and excludes its end. When a window closes the next one appears until you complete the task. Missed windows skip ahead. A one-time alarm remains due across logout.
 
-Use one duration or one calendar schedule per task. Replace or remove calendar shortcuts in the title when editing. Job and zone conditions gate alerts. With a timer or calendar condition the alert waits for the deadline or active window. Choose chat and sound under **+**.
+Use one duration or one calendar schedule per task. Replace or remove calendar shortcuts in the title when editing. Job and zone conditions gate alerts. With a timer or calendar condition the alert waits for the deadline or active window. Choose chat and sound under **+** or append `@chat` and `@sound`.
 
 ## History and recovery
 
 Open **History** in the header, **Options > Display > History / all tasks**, or `/vl history`. The header shortcut appears when there is room. Search by name, tag or condition. **All tasks** includes hidden and waiting entries.
 
 - **Restore** reopens an entry and removes it from history. **Repeat** creates a fresh copy, resets progress and restarts saved timers. Tasks created before v1.2 have no stored duration to repeat.
+- **All tasks > Clear all tasks** asks for confirmation with a count. It clears every task for this character, including hidden, paused, completed and parked daily rows, regardless of the search filter. Open tasks enter History as deletions. Completed tasks keep their existing history records. The normal history limit applies, so older entries can be lost.
 - **Forget** removes a history entry. **Clear history** asks for confirmation. Neither action changes live tasks.
 - History stores the latest 100 completions and open-task deletions per character by default. Change the limit to 1 to 500 and click **Apply limit**. Older entries beyond that limit are discarded.
 - Auto-clear keeps the completion record. Use `/vl undo` to recover the latest entry. History begins when you upgrade.
@@ -114,6 +139,8 @@ Use `/todo`, `/vl` or `/vanalist`. Task IDs from `/todo list` stay the same when
 | --- | --- |
 | `/todo add Buy silent oils` | Add a task |
 | `/todo add Check for respawns @6m30s` | Start a 6 minute 30 second timer |
+| `/vl add Event @midnight @repeat @sound` | Chime every Vana’diel midnight |
+| `/vl add Break @30m @repeat @chat` | Print a local chat reminder every 30 minutes |
 | `/todo add Check gardening --timer 2h30m` | Add a task with default alerts |
 | `/todo history` | Search history and all tasks |
 | `/todo undo` | Restore the latest history entry |
@@ -135,4 +162,4 @@ Ashita saves tasks and preferences under `config/addons/vanalist/<character>_<se
 
 Run `luajit tests/run.lua` from the project root for offline regression tests. The tests simulate Ashita events and ImGui interactions. In-game checks should include keyboard focus while typing, drag and scroll behavior, zoning, character changes, and the sound and chat reminders.
 
-Pushing a tag such as `v1.3.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.
+Pushing a tag such as `v1.4.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.

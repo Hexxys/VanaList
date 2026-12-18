@@ -111,7 +111,7 @@ end
 
 -- Measure with the scaled font. Leave room for the widest pair of controls,
 -- and stack captions above their fields when the panel is too narrow.
-local captions = {'Task','Shortcut','Timer','Notify','Counter','Progress','Event',
+local captions = {'Task','Shortcut','Timer','Notify','Schedule','Counter','Progress','Event',
     'Monster','Item','Credit','At goal','Quantity','Due','Equipped','Tracking'}
 local function editorLayout(cfg)
     local column = 0
@@ -218,7 +218,7 @@ local function reset(ui)
     ui.edit, ui.error, ui.more, ui.focus, ui.typing = nil, nil, false, false, false
     ui.counter = counterDraft()
     ui.title, ui.timer = { '' }, { '' }
-    ui.chat, ui.sound, ui.removeTimer = nil, nil, false
+    ui.chat, ui.sound, ui.removeTimer, ui.recurring = nil, nil, false, nil
     -- A new widget ID also discards ImGui's internal edit buffer.
     ui.revision = ui.revision + 1
 end
@@ -233,6 +233,7 @@ local function edit(ui, task)
         ui.title[1] = task.title .. ' --'
     end
     ui.chat, ui.sound = { task.chat }, { task.sound }
+    ui.recurring = { task.recurring == true }
 end
 
 local function submit(ui, cfg, save, now)
@@ -248,7 +249,7 @@ local function submit(ui, cfg, save, now)
     end
     local title, errorText = draftTitle(ui, cfg)
     if not title then ui.error = errorText; return end
-    local task, err = tasks.put(cfg, ui.edit, title, seconds, ui.chat[1], ui.sound[1], now)
+    local task, err = tasks.put(cfg, ui.edit, title, seconds, ui.chat[1], ui.sound[1], now, ui.recurring[1])
     if not task then
         ui.error, ui.focus = err, true
         return
@@ -263,7 +264,7 @@ local function hint(text)
 end
 
 local shortcuts = {
-    {'Daily', '@daily'}, {'Full moon', '@fullmoon'}, {'New moon', '@newmoon'},
+    {'Midnight (VT)', '@midnight'}, {'Daily (local)', '@daily'}, {'Full moon', '@fullmoon'}, {'New moon', '@newmoon'},
     {'Vana time', '@18:00VT'}, {'Firesday', '@firesday'},
     {'Night', '@night'}, {'Dusk to dawn', '@dusktodawn'},
     {'Counter', '0/12'}, {'Category', '#Shopping'}, {'Only while matching', '@only'},
@@ -278,6 +279,7 @@ local function input(ui, cfg, save, now)
     local wasTyping = ui.typing
     ui.typing = false
     if ui.edit and not tasks.find(cfg, ui.edit) then reset(ui) end
+    if not ui.recurring then ui.recurring = { false } end
     if not ui.chat then ui.chat, ui.sound = { cfg.chat }, { cfg.sound } end
     if not ui.more then ui.chat[1], ui.sound[1] = cfg.chat, cfg.sound end
     im.PushID(ui.draftId .. ui.revision)
@@ -321,11 +323,15 @@ local function input(ui, cfg, save, now)
         if current and current.due > 0 then
             label('Due')
             if ui.removeTimer then
-                if im.SmallButton('Keep existing timer') then ui.removeTimer = false end
+                if im.SmallButton('Keep existing timer') then
+                    ui.removeTimer, ui.recurring[1] = false, current.recurring == true
+                end
             else
                 im.TextUnformatted(os.date('%b %d %H:%M', current.due))
                 im.SameLine()
-                if im.SmallButton('Remove') then ui.removeTimer = true; ui.timer[1] = '' end
+                if im.SmallButton('Remove') then
+                    ui.removeTimer, ui.timer[1], ui.recurring[1] = true, '', false
+                end
             end
         end
         label('Timer')
@@ -340,6 +346,9 @@ local function input(ui, cfg, save, now)
         checkbox('Chat', ui.chat)
         im.SameLine(0, 12)
         checkbox('Sound', ui.sound)
+        label('Schedule')
+        checkbox('Repeat', ui.recurring)
+        hint('Repeat a duration or a Vana time until completed.')
         im.Separator()
         if counterInputs(ui, label, paired, cfg.colors) then enter, ui.enterSubmitted = true, true end
         im.Separator()
@@ -378,6 +387,12 @@ local function context(ui, cfg, task, save)
     if im.IsItemClicked(1) then ui.contextId = task.id end
     if not im.BeginPopupContextItem('actions') then return end
     ui.contextId = task.id
+    if task.recurring and not task.done then
+        if im.MenuItem(task.remindersPaused and 'Resume reminders' or 'Pause reminders') then
+            tasks.toggleReminders(task, ui.now)
+            save()
+        end
+    end
     if task.goal and not task.done then
         if task.tracker and im.MenuItem(task.paused and 'Resume tracking' or 'Pause tracking') then
             task.paused = not task.paused
@@ -406,6 +421,7 @@ end
 
 local function countdown(ui, task, cfg, now)
     if task.done then return end
+    if task.remindersPaused then return 'Paused', cfg.colors.muted end
     local window = ui.windows[task.id]
     if window then
         if not ui.times[task.id] then
@@ -527,6 +543,11 @@ local function row(ui, cfg, task, save, now, height, hovered)
         local prefix = task.tracker == 'wsp' and '~' or ''
         if task.paused then prefix = 'II ' .. prefix end
         label = ('%s%d/%d '):format(prefix,task.progress,task.goal) .. label
+    end
+    if task.recurring and not task.done then
+        local font = im.GetFont()
+        local arrow = font and font.IsGlyphInFont and font:IsGlyphInFont(0x21BB)
+        label = (arrow and '↻ ' or '[R] ') .. label
     end
     im.TextUnformatted(label)
     im.PopStyleColor()
@@ -673,12 +694,13 @@ local infoPages = {
         { 'Change a timer',
           'Right-click a task and choose Edit / timer. Adding a new @duration restarts the timer. Leave the timer blank to keep it, or click Remove and save. Use only one timer per task.' },
         { 'Reminders',
-          'Click + to choose chat or sound for a task. Both default to off under Options > Timers. Timers keep running while logged out.' },
+          'Use @sound or @chat to enable alerts for one task, or choose them under +. Both default to off under Options > Timers. Timers keep running while logged out.' },
     },
     { 'Context',
         { 'Job and zone', 'Buy oils @zone:Jeuno\nCheck AF @job:RNG\nUse underscores for spaces. Combine both to require both. Add @only to hide again when you leave.' },
+        { 'Repeating reminders', 'Christmas event @midnight @repeat @sound chimes every Vana midnight. Try @30m @repeat @chat for a regular interval. Right-click to pause or resume. Complete to stop.' },
         { 'Daily and progress', 'Check AH @daily resets at local midnight after completion. Farm silk 0/12 #Crafting adds a counter and category. Click to add 1. Once full, click again to complete. Right-click to adjust or finish early.' },
-        { 'History', 'Use /vl history to search, restore, repeat or manage hidden tasks. /vl undo restores the most recent entry. End a title with -- to keep shortcuts literal.' },
+        { 'History', 'Use /vl history to search, restore, repeat or manage hidden tasks. All tasks > Clear all tasks includes hidden entries. /vl undo restores the most recent entry. End a title with -- to keep shortcuts literal.' },
     },
     { 'Tracking',
         { 'Automatic counters', 'Use + > Counter > Auto-increment, or add a shortcut after a counter. Add @complete to finish at the goal. Otherwise click once more. Right-click to adjust manually.' },
@@ -689,7 +711,7 @@ local infoPages = {
     },
     { 'Calendar',
         { 'Time of day', '@night       18:00-06:00\n@dusktodawn  17:00-07:00\nCombine with a day or moon phase, e.g. Fish @fullmoon @night.' },
-        { 'Vana time', 'Visit NPC @18:00VT sets a one-time alarm. Night shift @18:00-06:00VT repeats each game night until completed.' },
+        { 'Vana time', 'Use @midnight for 00:00 VT. Visit NPC @18:00VT sets a one-time alarm. Add @repeat for each matching day. Night shift @18:00-06:00VT repeats each game night until completed.' },
         { 'Windows', 'Try @fullmoon, @newmoon or @firesday. Combine windows to find their overlap. Active shows the time left before closing.' },
     },
     { 'Controls',
@@ -1009,9 +1031,33 @@ local function journalRows(ui, cfg, save, now, archive)
     im.EndChild()
 end
 
+local function clearAllButton(ui, cfg, save)
+    local count = #cfg.tasks
+    if count == 0 then ui.clearCount = nil; return end
+    if ui.clearCount ~= count or ui.clearNext ~= cfg.next_id then
+        ui.clearCount = nil
+        if im.Button('Clear all tasks') then
+            ui.clearCount, ui.clearNext = count, cfg.next_id
+        end
+        return
+    end
+    im.PushTextWrapPos(0)
+    im.TextUnformatted(('Clear all %d tasks for this character, including hidden tasks and reminders? Search filters do not apply. History keeps only the latest %d entries.'):format(count, cfg.retention or 100))
+    im.PopTextWrapPos()
+    if im.Button('Cancel') then ui.clearCount = nil end
+    im.SameLine()
+    if im.Button('Confirm clear all') then
+        tasks.clearAll(cfg, ui.now)
+        if ui.edit then reset(ui) end
+        ui.clearCount, ui.contextId, ui.reveal, ui.drag = nil, nil, nil, nil
+        ui.hidden, ui.windows, ui.flashes = {}, {}, {}
+        save()
+    end
+end
+
 function hud.history(ui, cfg, save, now)
     ui.searching = false
-    if not ui.journal[1] then ui.confirmClear, ui.newLimit = false, nil; return end
+    if not ui.journal[1] then ui.confirmClear, ui.newLimit, ui.clearCount = false, nil, nil; return end
     im.SetNextWindowSize({440, 420}, ImGuiCond_FirstUseEver)
     if im.Begin('VanaList  /  History###vanalist_history', ui.journal, ImGuiWindowFlags_NoSavedSettings) then
         im.SetNextItemWidth(-1)
@@ -1048,8 +1094,11 @@ function hud.history(ui, cfg, save, now)
                 im.EndTabItem()
             end
             if im.BeginTabItem('All tasks') then
+                clearAllButton(ui, cfg, save)
                 journalRows(ui, cfg, save, now, false)
                 im.EndTabItem()
+            else
+                ui.clearCount = nil
             end
             im.EndTabBar()
         end
