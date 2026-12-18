@@ -218,7 +218,7 @@ local function reset(ui)
     ui.edit, ui.error, ui.more, ui.focus, ui.typing = nil, nil, false, false, false
     ui.counter = counterDraft()
     ui.title, ui.timer = { '' }, { '' }
-    ui.chat, ui.sound, ui.removeTimer, ui.recurring = nil, nil, false, nil
+    ui.chat, ui.sound, ui.alarm, ui.removeTimer, ui.recurring = nil, nil, nil, false, nil
     -- A new widget ID also discards ImGui's internal edit buffer.
     ui.revision = ui.revision + 1
 end
@@ -232,7 +232,7 @@ local function edit(ui, task)
     if not task.goal and (task.suffix or '') == '' and schedule.parse(task.title) ~= task.title then
         ui.title[1] = task.title .. ' --'
     end
-    ui.chat, ui.sound = { task.chat }, { task.sound }
+    ui.chat, ui.sound, ui.alarm = { task.chat }, { task.sound }, { task.alarm == true }
     ui.recurring = { task.recurring == true }
 end
 
@@ -249,7 +249,7 @@ local function submit(ui, cfg, save, now)
     end
     local title, errorText = draftTitle(ui, cfg)
     if not title then ui.error = errorText; return end
-    local task, err = tasks.put(cfg, ui.edit, title, seconds, ui.chat[1], ui.sound[1], now, ui.recurring[1])
+    local task, err = tasks.put(cfg, ui.edit, title, seconds, ui.chat[1], ui.sound[1], now, ui.recurring[1], ui.alarm[1])
     if not task then
         ui.error, ui.focus = err, true
         return
@@ -279,6 +279,7 @@ local function input(ui, cfg, save, now)
     local wasTyping = ui.typing
     ui.typing = false
     if ui.edit and not tasks.find(cfg, ui.edit) then reset(ui) end
+    if not ui.alarm then ui.alarm = { false } end
     if not ui.recurring then ui.recurring = { false } end
     if not ui.chat then ui.chat, ui.sound = { cfg.chat }, { cfg.sound } end
     if not ui.more then ui.chat[1], ui.sound[1] = cfg.chat, cfg.sound end
@@ -343,9 +344,16 @@ local function input(ui, cfg, save, now)
         end
         ui.typing = ui.typing or im.IsItemActive()
         label('Notify')
+        local soundWidth = im.CalcTextSize('Chat') + im.CalcTextSize('Sound') + im.CalcTextSize('Alarm')
+            + 3 * im.GetFrameHeight() + 42
+        local inlineAudio = im.GetContentRegionAvail() >= soundWidth
         checkbox('Chat', ui.chat)
         im.SameLine(0, 12)
-        checkbox('Sound', ui.sound)
+        if checkbox('Sound', ui.sound) and ui.sound[1] then ui.alarm[1] = false end
+        hint('Chime once when the reminder fires.')
+        if inlineAudio then im.SameLine(0, 12) end
+        if checkbox('Alarm', ui.alarm) and ui.alarm[1] then ui.sound[1] = false end
+        hint('Keep chiming until you click the task. Adjust the interval under Options > Timers.')
         label('Schedule')
         checkbox('Repeat', ui.recurring)
         hint('Repeat a duration or a Vana time until completed.')
@@ -421,6 +429,7 @@ end
 
 local function countdown(ui, task, cfg, now)
     if task.done then return end
+    if task.ringing then return 'Silence', cfg.colors.due end
     if task.remindersPaused then return 'Paused', cfg.colors.muted end
     local window = ui.windows[task.id]
     if window then
@@ -500,7 +509,9 @@ local function row(ui, cfg, task, save, now, height, hovered)
     if ui.reveal == task.id then im.SetScrollHereY(0.5); ui.reveal = nil end
     context(ui, cfg, task, save)
     if clicked and not ui.drag then
-        if task.done then
+        if task.ringing then
+            task.ringing = nil
+        elseif task.done then
             tasks.remove(cfg, task.id)
         elseif task.goal and task.progress < task.goal then
             tasks.advance(cfg, task, 1, ui.now)
@@ -564,7 +575,9 @@ local function row(ui, cfg, task, save, now, height, hovered)
         im.TextUnformatted(schedule.describe(task))
         im.PopTextWrapPos()
         local action = 'Click to complete  /  Right-click to edit'
-        if task.done then
+        if task.ringing then
+            action = 'Click to silence this alarm and keep the task open'
+        elseif task.done then
             action = 'Click to delete  /  Right-click to restore'
         elseif task.goal and task.progress < task.goal then
             action = 'Click to add 1  /  Right-click for options'
@@ -721,6 +734,7 @@ local infoPages = {
           'd = days    h = hours    m = minutes    s = seconds\n@45s     @15m     @2h30m     @1d12h\nUse whole numbers from 1 second to 365 days. Keep the shorthand together without spaces.' },
         { 'Change a timer',
           'Right-click a task and choose Edit / timer. Adding a new @duration restarts the timer. Leave the timer blank to keep it, or click Remove and save. Use only one timer per task.' },
+        { 'Alarms', 'Try Christmas event @midnight @repeat @alarm. Use @alarm instead of @sound to chime until clicked. The first click only silences the alarm. Change the interval in Options > Timers.' },
         { 'Reminders',
           'Use @sound or @chat to enable alerts for one task, or choose them under +. Both default to off under Options > Timers. Timers keep running while logged out.' },
     },
@@ -985,6 +999,7 @@ function hud.settings(ui, cfg, save)
                 im.TextUnformatted('Defaults for new timers')
                 check(cfg, 'chat', 'Notify in chat', save)
                 check(cfg, 'sound', 'Play chime', save)
+                slider(ui, cfg, 'alarm_interval', 'Alarm interval', 2, 60, '%d seconds')
                 slider(ui, cfg, 'warning', 'Warning', 0, 3600, '%d seconds')
                 if im.Button('Preview chime') then ashita.misc.play_sound(addon.path .. '\\chime.wav') end
                 im.EndTabItem()
@@ -1039,6 +1054,10 @@ local function journalRows(ui, cfg, save, now, archive)
                     local status = task.parked and 'Until midnight' or (task.done and 'Completed'
                         or (ui.hidden[task.id] and 'Waiting' or 'Open'))
                     im.TextColored(cfg.colors.muted, '#' .. task.id .. '   ' .. status)
+                    if task.ringing then
+                        if im.SmallButton('Silence') then task.ringing, changed = nil, true end
+                        im.SameLine()
+                    end
                     if not task.parked then
                         if im.SmallButton('Edit') then
                             cfg.visible, cfg.collapsed, ui.journal[1] = true, false, false

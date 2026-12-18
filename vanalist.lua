@@ -1,6 +1,6 @@
 addon.name = 'vanalist'
 addon.author = 'Hexxys'
-addon.version = '1.4.1'
+addon.version = '1.5.0'
 addon.desc = 'A per-character task list with optional countdowns and reminders.'
 
 require('common')
@@ -21,7 +21,7 @@ local cfg = settings.load(T{
     x = 30, y = 160, visible = true, collapsed = false, locked = false,
     progress_fill = true, progress_flash = true,
     auto_clear = true, clear_delay = 30,
-    grow_up = false, group_done = true, chat = false, sound = false, warning = 300,
+    grow_up = false, group_done = true, chat = false, sound = false, alarm_interval = 10, warning = 300,
     hide_while_zoning = true, hide_while_cutscene = true,
     hide_while_map = true, hide_while_chat = false,
     width = 330, rows = 7, scale = 1, opacity = 0.90, padding = 10,
@@ -42,8 +42,8 @@ local function message(text)
 end
 
 local function notify(task, event)
-    if task.chat then message(event .. ': ' .. task.title) end
-    if task.sound then ashita.misc.play_sound(addon.path .. '\\chime.wav') end
+    if task.chat and event then message(event .. ': ' .. task.title) end
+    if task.alarm or task.sound then ashita.misc.play_sound(addon.path .. '\\chime.wav') end
 end
 
 settings.register('settings', 'vanalist_settings', function(nextCfg)

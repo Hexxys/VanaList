@@ -1,6 +1,7 @@
 -- Run from the project root with LuaJIT. No game installation required.
 dofile('tests/context.lua')
 dofile('tests/reminders.lua')
+dofile('tests/alarms.lua')
 dofile('tests/tracking.lua')
 local tasks = require('tasks')
 assert(tasks.duration('1D 2h 3m4s') == 93784)
@@ -678,6 +679,43 @@ command('/vl collapse')
 render({click='Clear'})
 render({click='Confirm clear all'})
 assert(#cfg.tasks==0 and #cfg.history>0)
+-- First click acknowledges the ringing task without changing the next deadline.
+command('/vl show')
+command('/vl expand')
+render({['##title']='Event 0/3 @30s @repeat @alarm @chat',enter='##title'})
+local alarm=cfg.tasks[#cfg.tasks]
+local key='task'..alarm.id
+assert(alarm.alarm and not alarm.sound and alarm.recurring)
+local noise, lines = sounds, #messages
+now=now+30
+render()
+assert(alarm.ringing and sounds==noise+1 and #messages==lines+1)
+local nextAlarm=alarm.due
+now=now+10
+render()
+assert(sounds==noise+2 and #messages==lines+1)
+render({click='##task',id=key})
+assert(not alarm.ringing and not alarm.done and alarm.progress==0 and alarm.due==nextAlarm)
+now=now+10
+render({click='##task',id=key})
+assert(sounds==noise+2 and alarm.progress==1)
+now=now+10
+render()
+assert(alarm.ringing and sounds==noise+3)
+render({id=key,menu='Complete'})
+assert(alarm.done and not alarm.ringing)
+render({click='+##timer',['##title']='Alarm test',['##duration']='3s',toggle='Sound'})
+render({toggle='Alarm',click='Add'})
+local single=cfg.tasks[#cfg.tasks]
+assert(single.alarm and not single.sound)
+now=now+3
+render()
+assert(single.ringing)
+local leftClick={click='##task',id='task'..single.id}
+render(leftClick)
+assert(not single.ringing and not single.done)
+render(leftClick)
+assert(single.done)
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy
     { id = 2, done = true, clear_at = now },
