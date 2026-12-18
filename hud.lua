@@ -279,10 +279,10 @@ local function input(ui, cfg, save, now)
     local wasTyping = ui.typing
     ui.typing = false
     if ui.edit and not tasks.find(cfg, ui.edit) then reset(ui) end
-    if not ui.alarm then ui.alarm = { false } end
+    if not ui.alarm then ui.alarm = { cfg.alarm == true } end
     if not ui.recurring then ui.recurring = { false } end
     if not ui.chat then ui.chat, ui.sound = { cfg.chat }, { cfg.sound } end
-    if not ui.more then ui.chat[1], ui.sound[1] = cfg.chat, cfg.sound end
+    if not ui.more then ui.chat[1], ui.sound[1], ui.alarm[1] = cfg.chat, cfg.sound, cfg.alarm == true end
     im.PushID(ui.draftId .. ui.revision)
     local label, paired
     if ui.more then
@@ -736,7 +736,7 @@ local infoPages = {
           'Right-click a task and choose Edit / timer. Adding a new @duration restarts the timer. Leave the timer blank to keep it, or click Remove and save. Use only one timer per task.' },
         { 'Alarms', 'Try Christmas event @midnight @repeat @alarm. Use @alarm instead of @sound to chime until clicked. Click to silence and start the next repeat. Vana times stay on the game clock. Uncheck Wait for acknowledgement under Options > Timers for fixed intervals.' },
         { 'Reminders',
-          'Use @sound or @chat to enable alerts for one task, or choose them under +. Both default to off under Options > Timers. Timers keep running while logged out.' },
+          'Choose Play chime, Play alarm or neither under Options > Timers. Override with @sound or @alarm for one task. Chat is independent. Timers keep running while logged out.' },
     },
     { 'Context',
         { 'Job and zone', 'Buy oils @zone:Jeuno\nCheck AF @job:RNG\nUse underscores for spaces. Combine both to require both. Add @only to hide again when you leave.' },
@@ -858,10 +858,11 @@ function hud.render(ui, cfg, save, now)
     im.PopStyleColor(9)
 end
 
-local function check(cfg, key, label, save)
+local function check(cfg, key, label, save, exclusive)
     local value = { cfg[key] }
     if checkbox(label, value) then
         cfg[key] = value[1]
+        if exclusive and value[1] then cfg[exclusive] = false end
         save()
     end
 end
@@ -998,7 +999,9 @@ function hud.settings(ui, cfg, save)
             if im.BeginTabItem('Timers') then
                 im.TextUnformatted('Defaults for new timers')
                 check(cfg, 'chat', 'Notify in chat', save)
-                check(cfg, 'sound', 'Play chime', save)
+                check(cfg, 'sound', 'Play chime', save, 'alarm')
+                check(cfg, 'alarm', 'Play alarm', save, 'sound')
+                hint('Keep chiming until acknowledged. Leave both audio options off for silent timers.')
                 slider(ui, cfg, 'alarm_interval', 'Alarm interval', 2, 60, '%d seconds')
                 check(cfg, 'wait_for_ack', 'Wait for acknowledgement', save)
                 hint('Start the next interval when you silence a repeating alarm. Vana times stay on the game clock.')

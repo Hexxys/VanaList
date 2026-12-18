@@ -52,12 +52,15 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now, recurring, alarm)
         return nil, 'Timers must be between 1 second and 365 days.'
     end
     local task = id and tasks.find(cfg, id)
-    -- Explicit audio shorthand overrides both the editor and the default chime.
-    alarm = opts.alarm or (not opts.sound and alarm) or nil
     local interval = seconds or (task and task.duration)
-    if alarm and not (calendar or opts.job or opts.zone or (interval and interval > 0)) then
+    local hasTrigger = calendar or opts.job or opts.zone or (interval and interval > 0)
+    -- Slash commands omit the editor choice. Never apply a default to an edit
+    -- or require a reminder just to add an ordinary task.
+    if alarm == nil and not id then alarm = cfg.alarm end
+    if opts.alarm and not hasTrigger then
         return nil, 'Alarm needs a timer, Vana time, job or zone.'
     end
+    alarm = opts.alarm or (hasTrigger and not opts.sound and alarm) or nil
     recurring = opts.recurring or recurring or nil
     if recurring then
         if opts.daily then return nil, 'Choose @repeat or @daily.' end
