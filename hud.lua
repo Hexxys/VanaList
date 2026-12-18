@@ -638,17 +638,38 @@ end
 function hud.release(ui, save)
     hud.releaseCursor(ui)
     if ui.moving then ui.moving = nil; save() end
+    ui.clearCount = nil
     ui.drag, ui.typing, ui.contextId = nil, false, nil
     ui.pendingEnter, ui.captureEnter = nil, false
+end
+
+local function confirmClearAll(ui, cfg, save)
+    local count = #cfg.tasks
+    im.Separator()
+    im.PushTextWrapPos(0)
+    im.TextUnformatted(('Clear all %d tasks for this character, including hidden tasks and reminders? History keeps only the latest %d entries.'):format(count, cfg.retention or 100))
+    im.PopTextWrapPos()
+    if im.Button('Cancel') or im.IsKeyPressed(ImGuiKey_Escape, false) then
+        ui.clearCount = nil
+        return
+    end
+    if im.GetContentRegionAvail() >= im.CalcTextSize('CancelConfirm clear all') + 30 then im.SameLine() end
+    if im.Button('Confirm clear all') then
+        tasks.clearAll(cfg, ui.now)
+        if ui.edit then reset(ui) end
+        ui.clearCount, ui.contextId, ui.reveal, ui.drag = nil, nil, nil, nil
+        ui.hidden, ui.windows, ui.flashes = {}, {}, {}
+        save()
+    end
 end
 
 local function header(ui, cfg, save)
     local h = im.GetFrameHeight()
     local width = im.GetContentRegionAvail()
     local optionsWidth = im.CalcTextSize('Options') + 12
-    local infoWidth = im.CalcTextSize('Info') + 12
+    local clearWidth = im.CalcTextSize('Clear') + 12
     local historyWidth = im.CalcTextSize('History') + 12
-    local handleWidth = math.max(1, width - optionsWidth - infoWidth - h - 18)
+    local handleWidth = math.max(1, width - optionsWidth - clearWidth - h - 18)
     local showHistory = handleWidth >= historyWidth + im.CalcTextSize('VanaList') + 16
     if showHistory then handleWidth = handleWidth - historyWidth - 6 end
     local label = ('VanaList   %d'):format(ui.active)
@@ -676,7 +697,14 @@ local function header(ui, cfg, save)
     end
     if im.Button('Options', { optionsWidth, h }) then ui.options[1] = not ui.options[1] end
     im.SameLine(0, 6)
-    if im.Button('Info', { infoWidth, h }) then ui.info[1] = not ui.info[1] end
+    if im.Button('Clear', { clearWidth, h }) and #cfg.tasks > 0 then
+        if ui.clearCount then
+            ui.clearCount = nil
+        else
+            ui.clearCount, ui.clearNext = #cfg.tasks, cfg.next_id
+        end
+    end
+    hint(#cfg.tasks > 0 and 'Clear all tasks, including hidden reminders' or 'No tasks to clear')
     im.SameLine(0, 6)
     if im.Button(cfg.collapsed and '+##expand' or '-##collapse', { h, h }) then
         cfg.collapsed = not cfg.collapsed
@@ -700,7 +728,7 @@ local infoPages = {
         { 'Job and zone', 'Buy oils @zone:Jeuno\nCheck AF @job:RNG\nUse underscores for spaces. Combine both to require both. Add @only to hide again when you leave.' },
         { 'Repeating reminders', 'Christmas event @midnight @repeat @sound chimes every Vana midnight. Try @30m @repeat @chat for a regular interval. Right-click to pause or resume. Complete to stop.' },
         { 'Daily and progress', 'Check AH @daily resets at local midnight after completion. Farm silk 0/12 #Crafting adds a counter and category. Click to add 1. Once full, click again to complete. Right-click to adjust or finish early.' },
-        { 'History', 'Use /vl history to search, restore, repeat or manage hidden tasks. All tasks > Clear all tasks includes hidden entries. /vl undo restores the most recent entry. End a title with -- to keep shortcuts literal.' },
+        { 'History', 'Use /vl history to search, restore, repeat or manage hidden tasks. Clear on the main HUD includes hidden entries and asks for confirmation. /vl undo restores the most recent entry. End a title with -- to keep shortcuts literal.' },
     },
     { 'Tracking',
         { 'Automatic counters', 'Use + > Counter > Auto-increment, or add a shortcut after a counter. Add @complete to finish at the goal. Otherwise click once more. Right-click to adjust manually.' },
@@ -793,10 +821,12 @@ function hud.render(ui, cfg, save, now)
         local scaled = cfg.scale ~= 1
         if scaled then im.PushFont(im.GetFont(), im.GetFontSize() * cfg.scale) end
         refresh(ui, cfg)
+        if ui.clearCount ~= #cfg.tasks or ui.clearNext ~= cfg.next_id then ui.clearCount = nil end
         header(ui, cfg, save)
-        if cfg.collapsed then
+        if ui.clearCount or cfg.collapsed then
             ui.drag, ui.typing, ui.contextId = nil, false, nil
             ui.pendingEnter, ui.captureEnter = nil, false
+            if ui.clearCount then confirmClearAll(ui, cfg, save) end
         else
             refresh(ui, cfg)
             im.Separator()
@@ -812,7 +842,6 @@ function hud.render(ui, cfg, save, now)
     im.End()
     im.PopStyleVar(5)
     im.PopStyleColor(9)
-    infoWindow(ui)
 end
 
 local function check(cfg, key, label, save)
@@ -899,12 +928,14 @@ local function editColor(ui, colors, entry)
 end
 
 function hud.settings(ui, cfg, save)
-    if not ui.options[1] then return end
+    if not ui.options[1] then infoWindow(ui); return end
     im.SetNextWindowSizeConstraints({ 340, 0 }, { 540, 620 })
     if im.Begin('VanaList  /  Settings###vanalist_settings', ui.options, ImGuiWindowFlags_AlwaysAutoResize) then
         if im.BeginTabBar('##vl_tabs') then
             if im.BeginTabItem('Display') then
                 if im.Button('History / all tasks') then ui.journal[1] = true end
+                im.SameLine()
+                if im.Button('Info') then ui.info[1] = not ui.info[1] end
                 check(cfg, 'visible', 'Show list', save)
                 check(cfg, 'locked', 'Lock position', save)
                 check(cfg, 'progress_fill', 'Show counter progress fill', save)
@@ -969,6 +1000,7 @@ function hud.settings(ui, cfg, save)
         end
     end
     im.End()
+    infoWindow(ui)
     if ui.modified and (not im.IsAnyItemActive() or not ui.options[1]) then
         ui.modified = false
         save()
@@ -1031,33 +1063,9 @@ local function journalRows(ui, cfg, save, now, archive)
     im.EndChild()
 end
 
-local function clearAllButton(ui, cfg, save)
-    local count = #cfg.tasks
-    if count == 0 then ui.clearCount = nil; return end
-    if ui.clearCount ~= count or ui.clearNext ~= cfg.next_id then
-        ui.clearCount = nil
-        if im.Button('Clear all tasks') then
-            ui.clearCount, ui.clearNext = count, cfg.next_id
-        end
-        return
-    end
-    im.PushTextWrapPos(0)
-    im.TextUnformatted(('Clear all %d tasks for this character, including hidden tasks and reminders? Search filters do not apply. History keeps only the latest %d entries.'):format(count, cfg.retention or 100))
-    im.PopTextWrapPos()
-    if im.Button('Cancel') then ui.clearCount = nil end
-    im.SameLine()
-    if im.Button('Confirm clear all') then
-        tasks.clearAll(cfg, ui.now)
-        if ui.edit then reset(ui) end
-        ui.clearCount, ui.contextId, ui.reveal, ui.drag = nil, nil, nil, nil
-        ui.hidden, ui.windows, ui.flashes = {}, {}, {}
-        save()
-    end
-end
-
 function hud.history(ui, cfg, save, now)
     ui.searching = false
-    if not ui.journal[1] then ui.confirmClear, ui.newLimit, ui.clearCount = false, nil, nil; return end
+    if not ui.journal[1] then ui.confirmClear, ui.newLimit = false, nil; return end
     im.SetNextWindowSize({440, 420}, ImGuiCond_FirstUseEver)
     if im.Begin('VanaList  /  History###vanalist_history', ui.journal, ImGuiWindowFlags_NoSavedSettings) then
         im.SetNextItemWidth(-1)
@@ -1094,11 +1102,8 @@ function hud.history(ui, cfg, save, now)
                 im.EndTabItem()
             end
             if im.BeginTabItem('All tasks') then
-                clearAllButton(ui, cfg, save)
                 journalRows(ui, cfg, save, now, false)
                 im.EndTabItem()
-            else
-                ui.clearCount = nil
             end
             im.EndTabBar()
         end

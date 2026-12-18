@@ -2,11 +2,15 @@
 
 A compact task list for Ashita v4. Track errands, count kills or crafts, and get reminders on real-world or Vana’diel time. Each character has a separate list, history and HUD layout.
 
+## New in v1.4.1
+
+**Clear** is now on the main HUD beside **Options**. Find **Info** under **Options > Display**.
+
 ## New in v1.4.0
 
 - [Recurring reminders](#recurring-reminders) can chime every Vana’diel midnight or at a fixed interval. Pause and resume them from the right-click menu.
 - Add `@sound` or `@chat` to a task without changing your notification defaults.
-- [Clear all tasks](#history-and-recovery) from **History → All tasks**. Check the count before confirming, since hidden tasks are included.
+- [Clear all tasks](#history-and-recovery) from the main HUD. Check the count before confirming, since hidden tasks are included.
 
 [Download the latest release](https://github.com/Hexxys/VanaList/releases/latest)
 
@@ -18,7 +22,7 @@ Load with `/addon load vanalist`. To load automatically, add that command to you
 
 ## Using the HUD
 
-Click **Info** beside **Options** for timer shorthand, controls and slash commands.
+Open **Options > Display > Info** for timer shorthand, controls and slash commands.
 
 - **Add** — Click the input, type a task and press Enter. Escape cancels an active draft.
 - **Quick timer** — End a task with a space and a duration, e.g. `Check for respawns @6m30s`. The list shows only the name and a live countdown. This also works when editing a task and restarts its timer. Use one timer per task.
@@ -63,7 +67,7 @@ Type shortcuts at the end of a task, separated by spaces, or use **+ > Insert sh
 | `Check AH @daily` | After completion, reopen at the next local midnight, including after logout. |
 | `Farm silk 0/12 #Crafting` | Left-click to add 1. Reaching 12/12 leaves the task open. Click again to complete it. Right-click to adjust the count, complete early or delete. Search for #Crafting in History or All tasks. |
 
-For daily tasks, auto-clear and `/todo clear completed` hide the current occurrence. Deleting the task or confirming **Clear all tasks** stops recurrence. Keep completed lasts until the next daily reset. New cycles start with zero progress and a fresh timer. Open tasks carry forward without duplicates.
+For daily tasks, auto-clear and `/todo clear completed` hide the current occurrence. Deleting the task or confirming **Clear** stops recurrence. Keep completed lasts until the next daily reset. New cycles start with zero progress and a fresh timer. Open tasks carry forward without duplicates.
 
 ## Automatic counters
 
@@ -126,7 +130,7 @@ Use one duration or one calendar schedule per task. Replace or remove calendar s
 Open **History** in the header, **Options > Display > History / all tasks**, or `/vl history`. The header shortcut appears when there is room. Search by name, tag or condition. **All tasks** includes hidden and waiting entries.
 
 - **Restore** reopens an entry and removes it from history. **Repeat** creates a fresh copy, resets progress and restarts saved timers. Tasks created before v1.2 have no stored duration to repeat.
-- **All tasks > Clear all tasks** asks for confirmation with a count. It clears every task for this character, including hidden, paused, completed and parked daily rows, regardless of the search filter. Open tasks enter History as deletions. Completed tasks keep their existing history records. The normal history limit applies, so older entries can be lost.
+- **Clear** on the main HUD asks for confirmation with a count. It clears every task for this character, including hidden, paused, completed and parked daily rows, regardless of the search filter. Open tasks enter History as deletions. Completed tasks keep their existing history records. The normal history limit applies, so older entries can be lost.
 - **Forget** removes a history entry. **Clear history** asks for confirmation. Neither action changes live tasks.
 - History stores the latest 100 completions and open-task deletions per character by default. Change the limit to 1 to 500 and click **Apply limit**. Older entries beyond that limit are discarded.
 - Auto-clear keeps the completion record. Use `/vl undo` to recover the latest entry. History begins when you upgrade.
@@ -162,4 +166,4 @@ Ashita saves tasks and preferences under `config/addons/vanalist/<character>_<se
 
 Run `luajit tests/run.lua` from the project root for offline regression tests. The tests simulate Ashita events and ImGui interactions. In-game checks should include keyboard focus while typing, drag and scroll behavior, zoning, character changes, and the sound and chat reminders.
 
-Pushing a tag such as `v1.4.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.
+Pushing a tag such as `v1.4.1` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.
