@@ -6,6 +6,17 @@
 
 A compact task list for Ashita v4. Track errands, count kills or crafts, and get reminders on real-world or Vana’diel time. Each character has a separate list, history and HUD layout.
 
+## New in v1.5.0
+
+Use `Christmas event @midnight @repeat @alarm` to chime at each Vana'diel midnight and keep chiming until you click the task. The first click silences the current alarm. It schedules the next midnight, keeps the task open and preserves counter progress. A later click works as usual.
+
+- Choose **Sound** (`@sound`) for one chime or **Alarm** (`@alarm`) for repeated chimes in the **+** editor. Use one audio mode per task. Add `@chat` for a single chat notice when the alarm starts.
+- Under **Options > Timers > Defaults for new timers**, choose **Play chime** for a single sound or **Play alarm** to keep chiming until acknowledged. Selecting either turns the other off. Both start unchecked and can stay off. Chat is independent. Changing these defaults leaves existing tasks alone.
+- **Options > Timers > Alarm interval** defaults to 10 seconds. Adjust it from 2 to 60 seconds for this character.
+- **Options > Timers > Wait for acknowledgement** is on by default for repeating alarms. With `Break @30m @repeat @alarm`, silencing the alarm at 2:05 starts a fresh 30 minutes, so the next alert is at 2:35. Uncheck it to keep the original cadence. For `@midnight` and other fixed Vana times, acknowledging selects the next matching game time and skips any missed resets. Regular `@sound` reminders are unaffected.
+- **Repeat** (`@repeat`) schedules future occurrences. **Alarm** controls how long each alert rings. For a one-time test, enter `Check oven @10s @alarm`.
+- Look for **Silence** on the ringing row. Click the row or use **History > All tasks > Silence**. An unacknowledged alarm resumes after reloading. Pausing reminders, completing the task or deleting it stops the alarm.
+
 ## New in v1.4.1
 
 **Clear** is now on the main HUD beside **Options**. Find **Info** under **Options > Display**.
@@ -41,7 +52,7 @@ Open **Options > Display > Info** for timer shorthand, controls and slash comman
 - **Colors** — Under **Options > Colors**, click a swatch to open the picker. **Original** restores the color from when you opened it. **Default** restores just that element to its factory color. Task background, time remaining, time elapsed and divider each have their own color and opacity.
 - **Customize** — Click Options or type `/todo`. Adjust the width, visible rows, font scale, padding, opacity, colors and warning threshold. Choose when to hide the HUD and set default alerts for new timers.
 
-Timers use the computer clock and accept whole days, hours, minutes and seconds, up to 365 days. Upcoming deadlines turn amber during the warning period, then red when due. Expiration leaves the task open. Each one-time timer alerts once, even with the list hidden or collapsed. Completed tasks suppress alerts. Restoring an overdue task can trigger its pending alert. Logging out does not pause time. Overdue one-time alerts are delivered the next time you play that character.
+Timers use the computer clock and accept whole days, hours, minutes and seconds, up to 365 days. Upcoming deadlines turn amber during the warning period, then red when due. Expiration leaves the task open. Timers can alert even with the list hidden or collapsed. Only alarms keep chiming until acknowledged. Completed tasks suppress alerts. Restoring an overdue task can trigger its pending alert. Logging out does not pause time. Overdue one-time alerts are delivered the next time you play that character.
 
 ## Recurring reminders
 
@@ -127,7 +138,7 @@ Both overnight shortcuts follow the [HorizonXI time-of-day table](https://horizo
 
 Calendar calculations use Ashita game time with VanaClock's calendar rules and an Earth-time fallback. VanaClock does not need to be installed. Displayed countdowns use Earth time. A window includes its start and excludes its end. When a window closes the next one appears until you complete the task. Missed windows skip ahead. A one-time alarm remains due across logout.
 
-Use one duration or one calendar schedule per task. Replace or remove calendar shortcuts in the title when editing. Job and zone conditions gate alerts. With a timer or calendar condition the alert waits for the deadline or active window. Choose chat and sound under **+** or append `@chat` and `@sound`.
+Use one duration or one calendar schedule per task. Replace or remove calendar shortcuts in the title when editing. Job and zone conditions gate alerts. With a timer or calendar condition the alert waits for the deadline or active window. Choose alerts under **+** or append `@chat`, `@sound` or `@alarm`.
 
 ## History and recovery
 
@@ -170,4 +181,4 @@ Ashita saves tasks and preferences under `config/addons/vanalist/<character>_<se
 
 Run `luajit tests/run.lua` from the project root for offline regression tests. The tests simulate Ashita events and ImGui interactions. In-game checks should include keyboard focus while typing, drag and scroll behavior, zoning, character changes, and the sound and chat reminders.
 
-Pushing a tag such as `v1.4.1` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.
+Pushing a tag such as `v1.5.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.

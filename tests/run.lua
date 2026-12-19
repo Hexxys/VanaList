@@ -1,6 +1,7 @@
 -- Run from the project root with LuaJIT. No game installation required.
 dofile('tests/context.lua')
 dofile('tests/reminders.lua')
+dofile('tests/alarms.lua')
 dofile('tests/tracking.lua')
 local tasks = require('tasks')
 assert(tasks.duration('1D 2h 3m4s') == 93784)
@@ -678,6 +679,92 @@ command('/vl collapse')
 render({click='Clear'})
 render({click='Confirm clear all'})
 assert(#cfg.tasks==0 and #cfg.history>0)
+-- Repeating alarms wait for the click by default.
+assert(cfg.wait_for_ack == true)
+command('/vl show')
+command('/vl expand')
+render({['##title']='Event 0/3 @30s @repeat @alarm @chat',enter='##title'})
+local alarm=cfg.tasks[#cfg.tasks]
+local key='task'..alarm.id
+assert(alarm.alarm and not alarm.sound and alarm.recurring)
+local noise, lines = sounds, #messages
+now=now+30
+render()
+assert(alarm.ringing and sounds==noise+1 and #messages==lines+1)
+assert(alarm.due==math.floor(now))
+now=now+10
+render()
+assert(sounds==noise+2 and #messages==lines+1)
+render({click='##task',id=key})
+assert(not alarm.ringing and not alarm.done and alarm.progress==0 and alarm.due==math.floor(now)+30)
+now=now+10
+render({click='##task',id=key})
+assert(sounds==noise+2 and alarm.progress==1)
+now=now+20
+render()
+assert(alarm.ringing and sounds==noise+3)
+command('/vl history')
+now=now+7
+render({['##search']='Event',id='entry1',small='Silence'})
+assert(not alarm.ringing and alarm.due==math.floor(now)+30)
+command('/vl history')
+render({click='Options'})
+render({toggle='Wait for acknowledgement'})
+assert(cfg.wait_for_ack==false)
+render({click='Options'})
+now=now+30
+render()
+local fixedDeadline=math.floor(now)+30
+assert(alarm.ringing and alarm.due==fixedDeadline)
+now=now+7
+render({click='##task',id=key})
+assert(not alarm.ringing and alarm.due==fixedDeadline)
+render({id=key,menu='Complete'})
+assert(alarm.done and not alarm.ringing)
+render({click='+##timer',['##title']='Alarm test',['##duration']='3s',toggle='Sound'})
+render({toggle='Alarm',click='Add'})
+local single=cfg.tasks[#cfg.tasks]
+assert(single.alarm and not single.sound)
+now=now+3
+render()
+assert(single.ringing)
+local leftClick={click='##task',id='task'..single.id}
+render(leftClick)
+assert(not single.ringing and not single.done)
+render(leftClick)
+assert(single.done)
+-- Timer audio defaults are optional and mutually exclusive.
+assert(cfg.alarm == false and cfg.sound == false)
+render({click='Options'})
+render({toggle='Play chime'})
+assert(cfg.sound and not cfg.alarm)
+render({toggle='Play alarm'})
+assert(cfg.alarm and not cfg.sound)
+render({click='Options'})
+local function newest() return cfg.tasks[#cfg.tasks] end
+render({['##title']='Plain',enter='##title'})
+assert(newest().title=='Plain' and not newest().alarm)
+render({['##title']='Default @1m',enter='##title'})
+local inherited = newest()
+assert(inherited.alarm and not inherited.sound)
+command('/vl add From command @midnight')
+assert(newest().alarm and not newest().sound)
+command('/vl add Once @2m @sound')
+assert(newest().sound and not newest().alarm)
+render({click='+##timer',['##title']='Silent',['##duration']='1m',toggle='Alarm'})
+render({click='Add'})
+assert(not newest().sound and not newest().alarm)
+render({click='Options'})
+render({toggle='Play chime'})
+assert(cfg.sound and not cfg.alarm and inherited.alarm and not inherited.sound)
+command('/vl add Override @2m @alarm')
+assert(newest().alarm and not newest().sound)
+render({toggle='Play chime'})
+assert(not cfg.sound and not cfg.alarm)
+render({toggle='Play alarm'})
+render({toggle='Play alarm'})
+assert(not cfg.alarm and not cfg.sound)
+render({click='Options'})
 local mixed = { tasks = {
     { id = 1, done = true }, -- legacy
     { id = 2, done = true, clear_at = now },
