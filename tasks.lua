@@ -1,6 +1,7 @@
 -- Pure task operations. IDs stay stable across sorting, editing and deletion.
 local schedule = require('schedule')
 local items = require('itemlookup')
+local listeners = require('listeners')
 local tasks = {}
 local units = { d = 86400, h = 3600, m = 60, s = 1 }
 local maxSeconds = 365 * 86400
@@ -53,7 +54,8 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now, recurring, alarm)
     end
     local task = id and tasks.find(cfg, id)
     local interval = seconds or (task and task.duration)
-    local hasTrigger = calendar or opts.job or opts.zone or (interval and interval > 0)
+    if opts.channel and interval and interval>0 then return nil,'Remove the timer before listening.' end
+    local hasTrigger = opts.channel or calendar or opts.job or opts.zone or (interval and interval > 0)
     -- Slash commands omit the editor choice. Never apply a default to an edit
     -- or require a reminder just to add an ordinary task.
     if alarm == nil and not id then alarm = cfg.alarm end
@@ -62,7 +64,11 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now, recurring, alarm)
     end
     alarm = opts.alarm or (hasTrigger and not opts.sound and alarm) or nil
     recurring = opts.recurring or recurring or nil
-    if recurring then
+    if opts.continuous then
+        if recurring or opts.alarm then return nil,'Continuous uses one chime per match. Remove @repeat and @alarm.' end
+        alarm, sound = nil, true
+    end
+    if recurring and not opts.channel then
         if opts.daily then return nil, 'Choose @repeat or @daily.' end
         if calendar and (not opts.startVT or opts.endVT) then
             return nil, 'Windows already repeat. Remove @repeat.'
@@ -77,6 +83,10 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now, recurring, alarm)
         task = { id = cfg.next_id, done = false, due = 0, notified = false }
         cfg.next_id = cfg.next_id + 1
         table.insert(cfg.tasks, task)
+    end
+    if (task.channel or opts.channel) and (listeners.format(task) ~= listeners.format(opts)
+        or task.recurring ~= recurring or task.alarm ~= alarm) then
+        task.ringing,task.matched,task.remindersPaused = nil,nil,nil
     end
     if task.ringing and not alarm then tasks.acknowledge(cfg, task, now) end
     if seconds ~= nil then task.ringing = nil end
@@ -97,10 +107,10 @@ function tasks.put(cfg, id, title, seconds, chat, sound, now, recurring, alarm)
             task.at = schedule.window(opts, schedule.context(now).raw)
         end
     end
-    for _, key in ipairs({'job','zone','daily','only','category','progress','goal','moon','weekday','startVT','endVT','suffix','tracker','subject','credit','countMode','autoFinish'}) do
+    for _, key in ipairs({'channel','expression','partial','sensitive','continuous','cooldown','job','zone','daily','only','category','progress','goal','moon','weekday','startVT','endVT','suffix','tracker','subject','credit','countMode','autoFinish'}) do
         task[key] = opts[key]
     end
-    if recurring and not calendar and not task.recurring and not seconds and task.due <= now then
+    if recurring and not opts.channel and not calendar and not task.recurring and not seconds and task.due <= now then
         seconds = task.duration
     end
     task.recurring = recurring
@@ -117,7 +127,7 @@ end
 local function snapshot(t)
     local copy = {}
     for k,v in pairs(t) do copy[k] = v end
-    copy.ringing = nil
+    copy.ringing, copy.matched = nil,nil
     return copy
 end
 
@@ -153,7 +163,7 @@ local function nextDue(t, now)
 end
 
 local function skipMissed(t, now)
-    if not t.recurring then return end
+    if not t.recurring or t.channel then return end
     if t.startVT then
         local raw = schedule.context(math.floor(now)).raw
         t.nextVT = schedule.window(t, raw + 1)
@@ -164,6 +174,11 @@ end
 
 -- Both the task row and History > All tasks acknowledge the same occurrence.
 function tasks.acknowledge(cfg, t, now)
+    if t.channel and t.matched then
+        t.matched,t.ringing = nil,nil
+        if not t.recurring then tasks.setDone(cfg,t,true,now) end
+        return
+    end
     if not t.ringing then return end
     t.ringing = nil
     if not t.recurring then return end
@@ -178,7 +193,8 @@ function tasks.acknowledge(cfg, t, now)
 end
 
 function tasks.toggleReminders(t, now)
-    if not t.recurring or t.done then return end
+    if (not t.recurring and not t.channel) or t.done then return end
+    t.matched = nil
     if t.remindersPaused then skipMissed(t, now) end
     t.remindersPaused = not t.remindersPaused
     t.ringing = nil
@@ -214,6 +230,7 @@ end
 
 function tasks.setDone(cfg, task, done, now)
     if task.done == done then return end
+    task.matched = nil
     if done then
         task.ringing = nil
         record(cfg, task, now, 'Completed')

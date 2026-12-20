@@ -5,6 +5,7 @@ local schedule = require('schedule')
 local rules = require('rules')
 local W = require('wsp')
 local items = require('itemlookup')
+local listeners = require('listeners')
 local hud = {}
 
 local rowRadius = 4
@@ -183,8 +184,73 @@ local function counterInputs(ui, label, paired, colors)
     return enter
 end
 
+local function hint(text)
+    if im.IsItemHovered() then im.SetTooltip(text) end
+end
+
+local function listenerDraft(t)
+    t = t or {}
+    return {
+        enabled={t.channel~=nil}, channel=t.channel or 'yell', expression={t.expression or ''},
+        ignore={not t.sensitive}, whole={not t.partial}, sample={''}, cooldown={t.cooldown or 10},
+        continuous={t.continuous==true},
+    }
+end
+
+local function listenerInputs(ui,label,c)
+    local d = ui.listener
+    label('Chat')
+    checkbox('Listen for messages',d.enabled)
+    if not d.enabled[1] then return end
+    label('Channel')
+    d.channel = choose('##channel',listeners.channels,d.channel)
+    label('Match')
+    im.SetNextItemWidth(-1)
+    local enter = textField(c,'##expression','eco & bastok',d.expression,181)
+    ui.typing = ui.typing or im.IsItemActive()
+    hint('Use & for AND, | for OR, ! to exclude and ( ) to group.')
+    checkbox('Ignore case',d.ignore)
+    if im.GetContentRegionAvail() > im.CalcTextSize('Ignore caseWhole words') + 2*im.GetFrameHeight()+26 then
+        im.SameLine(0,12)
+    end
+    checkbox('Whole words',d.whole)
+    label('Test')
+    im.SetNextItemWidth(-1)
+    textField(c,'##sample','Try a message...',d.sample,513)
+    if im.IsItemActive() or ui.testingSample then ui.pendingEnter = nil end
+    ui.testingSample = im.IsItemActive()
+    ui.typing = ui.typing or ui.testingSample
+    if d.expr~=d.expression[1] or d.fold~=d.ignore[1] or d.words~=d.whole[1] then
+        d.expr,d.fold,d.words = d.expression[1],d.ignore[1],d.whole[1]
+        d.match,d.err = listeners.compile(d.expr,not d.fold,not d.words)
+        ui.error = nil
+    end
+    if not d.match then
+        im.TextColored(c.warning,d.expr=='' and 'Use & (and), | (or), ! (exclude)' or d.err)
+    elseif d.sample[1]~='' then
+        if d.match(d.sample[1]) then im.TextColored(c.accent,'Match') else im.TextColored(c.muted,'No match') end
+    end
+    if ui.recurring[1] or d.continuous[1] then
+        label('Cooldown')
+        im.SetNextItemWidth(-1)
+        im.SliderInt('##cooldown',d.cooldown,0,3600,'%d s')
+        hint('Seconds between matches after rearming. Ctrl-click to type.')
+    end
+    checkbox('Continuous chime',d.continuous)
+    hint('Chime once per match after cooldown. No click required.')
+    if d.continuous[1] then ui.recurring[1],ui.alarm[1],ui.sound[1] = false,false,true end
+    return enter
+end
+
 local function draftTitle(ui, cfg)
     local d, title = ui.counter, ui.title[1]
+    local l = ui.listener
+    if l.enabled[1] then
+        local valid,err = listeners.compile(l.expression[1],not l.ignore[1],not l.whole[1])
+        if not valid then return nil,err end
+        return title..listeners.format({channel=l.channel,expression=l.expression[1],sensitive=not l.ignore[1],
+            partial=not l.whole[1],cooldown=math.max(0,math.min(3600,l.cooldown[1])),continuous=l.continuous[1]})
+    end
     if not d.enabled[1] then return title end
     local n, goal = d.progress[1]:match('^%s*(%d+)%s*/%s*(%d+)%s*$')
     if not n then return nil, 'Use current/goal, e.g. 0/12.' end
@@ -208,7 +274,7 @@ end
 
 function hud.new(characterId)
     return {
-        counter = counterDraft(), flashes = {}, journal = {false}, query = {''}, hidden = {}, windows = {},
+        listener = listenerDraft(), counter = counterDraft(), flashes = {}, journal = {false}, query = {''}, hidden = {}, windows = {},
         windowsHeld = {}, dataHeld = {}, stateHeld = {},
         trace = { windows = 0, buffer = 0, poll = 0, submit = 0 },
         draftId = 'draft_' .. tostring(characterId) .. '_', options = { false }, info = { false }, open = { true }, title = { '' }, timer = { '' }, revision = 0 }
@@ -216,6 +282,8 @@ end
 
 local function reset(ui)
     ui.edit, ui.error, ui.more, ui.focus, ui.typing = nil, nil, false, false, false
+    ui.testingSample = nil
+    ui.listener = listenerDraft()
     ui.counter = counterDraft()
     ui.title, ui.timer = { '' }, { '' }
     ui.chat, ui.sound, ui.alarm, ui.removeTimer, ui.recurring = nil, nil, nil, false, nil
@@ -228,6 +296,7 @@ local function edit(ui, task)
     ui.edit, ui.more, ui.focus = task.id, true, true
     ui.title[1] = task.title .. (task.suffix or '')
     ui.counter = counterDraft(task)
+    ui.listener = listenerDraft(task)
     -- Preserve literal suffixes on old tasks when opening the editor.
     if not task.goal and (task.suffix or '') == '' and schedule.parse(task.title) ~= task.title then
         ui.title[1] = task.title .. ' --'
@@ -257,10 +326,6 @@ local function submit(ui, cfg, save, now)
     ui.reveal = task.id
     reset(ui)
     save()
-end
-
-local function hint(text)
-    if im.IsItemHovered() then im.SetTooltip(text) end
 end
 
 local shortcuts = {
@@ -302,7 +367,7 @@ local function input(ui, cfg, save, now)
     if im.Button(ui.more and 'x##close' or '+##timer', { h, h }) then
         if ui.more then cancel = true else ui.more = true end
     end
-    hint(ui.more and 'Cancel' or 'Timer, counter and notification options')
+    hint(ui.more and 'Cancel' or 'Timer, chat listener, counter and notification options')
     titleMatches(ui)
     if ui.more then
         if not label then label, paired = editorLayout(cfg) end
@@ -335,30 +400,42 @@ local function input(ui, cfg, save, now)
                 end
             end
         end
-        label('Timer')
-        im.SetNextItemWidth(-1)
-        local placeholder = 'Optional, e.g. 2h 15m'
-        if current and current.due > 0 and not ui.removeTimer then placeholder = 'Keep timer or enter new duration' end
-        if textField(cfg.colors, '##duration', placeholder, ui.timer, 40) then
-            enter, ui.enterSubmitted = true, true
+        if not ui.counter.enabled[1] and ui.timer[1]=='' and (not current or current.due<=0 or ui.removeTimer) then
+            if listenerInputs(ui,label,cfg.colors) then enter,ui.enterSubmitted = true,true end
         end
-        ui.typing = ui.typing or im.IsItemActive()
+        local listening = ui.listener.enabled[1]
+        if not listening then
+            label('Timer')
+            im.SetNextItemWidth(-1)
+            local placeholder = 'Optional, e.g. 2h 15m'
+            if current and current.due > 0 and not ui.removeTimer then placeholder = 'Keep timer or enter new duration' end
+            if textField(cfg.colors, '##duration', placeholder, ui.timer, 40) then
+                enter, ui.enterSubmitted = true, true
+            end
+            ui.typing = ui.typing or im.IsItemActive()
+        end
         label('Notify')
         local soundWidth = im.CalcTextSize('Chat') + im.CalcTextSize('Sound') + im.CalcTextSize('Alarm')
             + 3 * im.GetFrameHeight() + 42
         local inlineAudio = im.GetContentRegionAvail() >= soundWidth
         checkbox('Chat', ui.chat)
         im.SameLine(0, 12)
-        if checkbox('Sound', ui.sound) and ui.sound[1] then ui.alarm[1] = false end
-        hint('Chime once when the reminder fires.')
-        if inlineAudio then im.SameLine(0, 12) end
-        if checkbox('Alarm', ui.alarm) and ui.alarm[1] then ui.sound[1] = false end
-        hint('Keep chiming until you click the task. Adjust the interval under Options > Timers.')
-        label('Schedule')
-        checkbox('Repeat', ui.recurring)
-        hint('Repeat a duration or a Vana time until completed.')
-        im.Separator()
-        if counterInputs(ui, label, paired, cfg.colors) then enter, ui.enterSubmitted = true, true end
+        if listening and ui.listener.continuous[1] then
+            im.TextUnformatted('Sound on')
+        else
+            if checkbox('Sound', ui.sound) and ui.sound[1] then ui.alarm[1] = false end
+            hint('Chime once when the reminder fires.')
+            if inlineAudio then im.SameLine(0, 12) end
+            if checkbox('Alarm', ui.alarm) and ui.alarm[1] then ui.sound[1] = false end
+            hint('Keep chiming until you click the task. Adjust the interval under Options > Timers.')
+            label('Schedule')
+            checkbox('Repeat', ui.recurring)
+            hint(listening and 'Listen again after you acknowledge a match.' or 'Repeat a duration or a Vana time until completed.')
+        end
+        if not listening then
+            im.Separator()
+            if counterInputs(ui, label, paired, cfg.colors) then enter, ui.enterSubmitted = true, true end
+        end
         im.Separator()
         local tint = cfg.colors.accent
         im.PushStyleColor(ImGuiCol_Button, {tint[1], tint[2], tint[3], 0.25})
@@ -390,12 +467,32 @@ local function input(ui, cfg, save, now)
     if ui.error then im.TextColored(cfg.colors.due, ui.error) end
 end
 
+local function lastMatch(state)
+    im.TextUnformatted(state.sender..'  /  '..state.source..'  '..os.date('%H:%M:%S',math.floor(state.time)))
+    im.TextUnformatted(state.text)
+end
+
 local function context(ui, cfg, task, save)
     -- The popup is outside the HUD's child-window hover tree.
     if im.IsItemClicked(1) then ui.contextId = task.id end
     if not im.BeginPopupContextItem('actions') then return end
     ui.contextId = task.id
-    if task.recurring and not task.done then
+    if task.channel and not task.done then
+        local state = ui.listeners[task.id]
+        if state and state.sender then
+            im.PushTextWrapPos(im.GetFontSize()*23)
+            lastMatch(state)
+            im.PopTextWrapPos()
+            -- Bind the click to the sender displayed when the button was pressed.
+            if im.MenuItem('Send Tell##'..state.sender) then ui.reply = {sender=state.sender,expires=ui.now+10} end
+            im.Separator()
+        end
+        if im.MenuItem(task.remindersPaused and 'Resume listening' or 'Pause listening') then
+            tasks.toggleReminders(task,ui.now)
+            save()
+        end
+        if im.MenuItem('Test alert') then ashita.misc.play_sound(addon.path .. '\\chime.wav') end
+    elseif task.recurring and not task.done then
         if im.MenuItem(task.remindersPaused and 'Resume reminders' or 'Pause reminders') then
             tasks.toggleReminders(task, ui.now)
             save()
@@ -429,8 +526,10 @@ end
 
 local function countdown(ui, task, cfg, now)
     if task.done then return end
+    if task.matched then return 'Matched', cfg.colors.due end
     if task.ringing then return 'Silence', cfg.colors.due end
     if task.remindersPaused then return 'Paused', cfg.colors.muted end
+    if task.channel then return 'Listening',cfg.colors.accent end
     local window = ui.windows[task.id]
     if window then
         if not ui.times[task.id] then
@@ -509,7 +608,7 @@ local function row(ui, cfg, task, save, now, height, hovered)
     if ui.reveal == task.id then im.SetScrollHereY(0.5); ui.reveal = nil end
     context(ui, cfg, task, save)
     if clicked and not ui.drag then
-        if task.ringing then
+        if task.ringing or task.matched then
             tasks.acknowledge(cfg, task, ui.now)
         elseif task.done then
             tasks.remove(cfg, task.id)
@@ -534,6 +633,11 @@ local function row(ui, cfg, task, save, now, height, hovered)
             local alpha = math.max(0, 1 - (ui.now - flash)/0.6)
             draw:AddRectFilled(a,b,im.GetColorU32({tint[1],tint[2],tint[3],0.24*alpha}),rowRadius)
         end
+    end
+    if task.matched then
+        local tint = colors.due
+        local a = 0.14+0.06*math.sin(ui.now*4)
+        im.GetWindowDrawList():AddRectFilled({x,y},{x+w,y+height},im.GetColorU32({tint[1],tint[2],tint[3],a}),rowRadius)
     end
     local timer, color = countdown(ui, task, cfg, now)
     local timerWidth = timer and (im.CalcTextSize(timer) + 10) or 0
@@ -573,9 +677,15 @@ local function row(ui, cfg, task, save, now, height, hovered)
     if over and not ui.drag and im.BeginTooltip() then
         im.PushTextWrapPos(im.GetFontSize() * 24)
         im.TextUnformatted(schedule.describe(task))
+        local state = ui.listeners and ui.listeners[task.id]
+        if state and state.sender then
+            lastMatch(state)
+        end
         im.PopTextWrapPos()
         local action = 'Click to complete  /  Right-click to edit'
-        if task.ringing then
+        if task.matched then
+            action = task.recurring and 'Click to listen again' or 'Click to acknowledge and complete'
+        elseif task.ringing then
             action = 'Click to silence this alarm and keep the task open'
         elseif task.done then
             action = 'Click to delete  /  Right-click to restore'
@@ -737,6 +847,12 @@ local infoPages = {
         { 'Alarms', 'Try Christmas event @midnight @repeat @alarm. Use @alarm instead of @sound to chime until clicked. Click to silence and start the next repeat. Vana times stay on the game clock. Uncheck Wait for acknowledgement under Options > Timers for fixed intervals.' },
         { 'Reminders',
           'Choose Play chime, Play alarm or neither under Options > Timers. Override with @sound or @alarm for one task. Chat is independent. Timers keep running while logged out.' },
+    },
+    { 'Chat',
+        { 'Eco Warrior @yell:"eco & bastok" @alarm', 'Match incoming player messages, including expanded auto-translate phrases. Try the Test field under + > Listen for messages.' },
+        { 'Channels', '@yell, @shout, @say, @tell, @party, @ls (both shells), @listen (all of these). Use one per task. @chat still prints a notice.' },
+        { 'Expressions', '(eco | ecowarrior) & bastok & !full\nUse ! to exclude, & for AND and | for OR. Add @case for case sensitivity or @partial for substring matches.' },
+        { 'On match', 'Click to finish or use @repeat to listen again after a click. @continuous chimes without waiting. @cooldown:10 limits repeat matches. Right-click for the last match, Tell and pause.' },
     },
     { 'Context',
         { 'Job and zone', 'Buy oils @zone:Jeuno\nCheck AF @job:RNG\nUse underscores for spaces. Combine both to require both. Add @only to hide again when you leave.' },
@@ -1059,8 +1175,8 @@ local function journalRows(ui, cfg, save, now, archive)
                     local status = task.parked and 'Until midnight' or (task.done and 'Completed'
                         or (ui.hidden[task.id] and 'Waiting' or 'Open'))
                     im.TextColored(cfg.colors.muted, '#' .. task.id .. '   ' .. status)
-                    if task.ringing then
-                        if im.SmallButton('Silence') then
+                    if task.ringing or task.matched then
+                        if im.SmallButton(task.matched and 'Acknowledge' or 'Silence') then
                             tasks.acknowledge(cfg, task, ui.now)
                             changed = true
                         end

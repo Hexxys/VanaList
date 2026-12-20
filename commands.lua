@@ -4,6 +4,7 @@ local schedule = require('schedule')
 local commands = {}
 
 local help = {
+    '/vl add Eco Warrior @yell:"eco & bastok" @alarm',
     '/todo add <task> [@6m30s or --timer 1h30m]   |   /todo list',
     '/todo add Christmas event @midnight @repeat @sound   |   @30m @repeat @chat',
     'Use @sound for one chime or @alarm to chime until clicked.',
@@ -63,6 +64,7 @@ function commands.handle(e, cfg, ui, save, message, loggedIn)
         for _, task in ipairs(rows) do
             local timer = not task.done and task.due > 0 and ('  ' .. tasks.remaining(task.due - now)) or ''
             if not task.done and task.remindersPaused then timer = '  Paused' end
+            if task.channel and not task.done and not task.remindersPaused then timer = task.matched and '  Matched' or '  Listening' end
             if task.ringing then timer = '  Alarm' end
             message(('#%d [%s] %s%s'):format(task.id, task.done and 'x' or ' ', schedule.describe(task), timer))
         end
