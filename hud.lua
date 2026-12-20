@@ -305,6 +305,17 @@ local function edit(ui, task)
     ui.recurring = { task.recurring == true }
 end
 
+-- Reuse the normal structured editor without giving it an existing task ID.
+function hud.propose(ui,cfg,task)
+    if ui.more or ui.edit or ui.typing or ui.pendingEnter or ui.title[1]:find('%S') or ui.clearCount then
+        return 'Finish the current VanaList draft or dialog first.'
+    end
+    edit(ui,task)
+    ui.edit = nil
+    if task.duration then ui.timer[1] = tostring(task.duration)..'s' end
+    cfg.visible,cfg.collapsed = true,false
+end
+
 local function submit(ui, cfg, save, now)
     local seconds
     if ui.timer[1]:find('%S') then
@@ -881,6 +892,7 @@ local infoPages = {
     },
     { 'Commands',
         { 'Use /todo, /vl or /vanalist', 'Type the command alone to toggle settings. Use /todo help for a short reference in chat.' },
+        { 'Optional VanaChat', 'Use /vchat ask with VanaChat 2.2+ and VanaBridge to describe a reminder in plain English. Review it there or choose Edit to open a draft here.' },
         { 'Add tasks', '/todo add Buy supplies\n/todo add Check for respawns @6m30s\n/todo add Check gardening --timer 2h 15m' },
         { 'Manage tasks', 'Use /todo list to find task IDs. Replace 3 below with the ID you want.\n/todo done 3\n/todo restore 3\n/todo delete 3\n/todo clear completed' },
         { 'Manage the HUD', '/todo show     /todo hide\n/todo collapse     /todo expand\n/todo lock     /todo unlock\n/todo resetpos     /todo settings' },

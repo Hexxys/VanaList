@@ -6,6 +6,15 @@
 
 A compact task list for Ashita v4. Track errands, count kills or crafts, and get reminders on real-world or Vana’diel time. Each character has a separate list, history and HUD layout.
 
+## New in v1.7.0
+
+**Optional VanaChat integration.** VanaList still runs on its own. With VanaChat 2.2.0 and VanaBridge v1, open `/vchat ask` and try “Remind me to check respawns in six minutes and thirty seconds” or “Make shopping tasks for echo drops and silent oils.”
+
+- Review the details in VanaChat. **Create Task** saves one, **Add All** saves the remaining validated tasks together, and **Cancel** skips a suggestion. Timers start when saved.
+- **Edit** opens a prefilled VanaList draft. Check the options, then click **Add** or **Cancel** here. If you have a draft open already, finish it first.
+- VanaList validates shortcuts, expressions, item names and IDs locally. **Correct** edits shorthand in VanaChat. **Check again** refreshes an expired or unavailable preview. Local checks cannot verify the intended monster, the availability of an item on Horizon or progress on a weapon.
+- No AI connection, login or companion library is required to type tasks directly into VanaList. Existing lists and history stay local.
+
 ## New in v1.6.0
 
 Get an alert when someone advertises a group. Paste this into **Add a task...** or use **+ > Listen for messages** to choose a channel and test a sample before saving.
@@ -200,10 +209,26 @@ Use `/todo`, `/vl` or `/vanalist`. Task IDs from `/todo list` stay the same when
 | `/todo resetpos` | Move the HUD back near the upper left |
 | `/todo settings`, `/todo help` | Toggle settings or print command help |
 
+## Local task proposal API v1
+
+The optional interface uses Ashita plugin events `vanalist.v1.request` and `vanalist.v1.reply`. Each UTF-8 payload contains a correlation ID, a verb and a body separated by two LF characters. The limit is 8192 bytes. IDs are 1–64 ASCII letters, digits, dots, underscores or hyphens. See [vlwire.lua](vlwire.lua) for framing and [vlsyntax.lua](vlsyntax.lua) for the task grammar.
+
+| Request | Body | Reply |
+| --- | --- | --- |
+| `describe` | Empty | `syntax` with the proposal reference |
+| `preview` | One shorthand task, up to 500 bytes | `ready` with ticket, title and details separated by LF |
+| `create` | One to eight distinct tickets separated by LF | `created` with the number added |
+| `edit` | One ticket | `edited` after opening a draft or `busy` if one is open |
+| `discard` | One ticket | `discarded` |
+
+Clients must show the preview and obtain confirmation before sending `create` or `edit`. Tickets expire after ten minutes and are consumed on success. Switching characters or reloading VanaList clears them. The whole batch is checked again before insertion. An `error` includes a reason. On `uncertain` or a lost reply, check the list before retrying.
+
+Ashita events are shared with loaded plugins. Use trusted code only. The interface relies on the calling addon for confirmation and does not authenticate callers. It exposes no list, history, update or delete operation. VanaList never sends proposals to an AI service.
+
 ## Storage and releases
 
 Ashita saves tasks and preferences under `config/addons/vanalist/<character>_<server-id>/settings.lua`. Back up that folder before replacing character data. The addon folder contains no saved tasks.
 
 Run `luajit tests/run.lua` from the project root for offline regression tests. The tests simulate Ashita events and ImGui interactions. In-game checks should include keyboard focus while typing, drag and scroll behavior, zoning, character changes, and the sound and chat reminders.
 
-Pushing a tag such as `v1.6.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.
+Pushing a tag such as `v1.7.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.

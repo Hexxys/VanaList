@@ -901,3 +901,37 @@ do
     end
 end
 report('Chat expressions, auto-translate stub, listener HUD, cooldown, draft and alarm tests passed.')
+dofile('tests/proposals.lua')()
+do
+    local wire=require('vlwire')
+    local reply
+    local manager={RaiseEvent=function(_,name,data)
+        local id,status,body=wire.read({name=name,size=#data,data=data},wire.reply)
+        assert(id=='example')
+        reply={status,body}
+    end}
+    function string:totable()
+        local result={}
+        for i=1,#self do result[i]=self:byte(i) end
+        return result
+    end
+    AshitaCore.GetPluginManager=function() return manager end
+    local function request(verb,text)
+        local raw='example\n'..verb..'\n'..text
+        events.plugin_event({name=wire.request,data=raw,size=#raw})
+        render()
+        return unpack(reply)
+    end
+    local count=#cfg.tasks
+    local status,body=request('preview','Recast @6m30s @alarm @repeat')
+    assert(status=='ready' and #cfg.tasks==count)
+    assert(request('edit',body:match('^[^\n]+'))=='edited')
+    assert(frame.draft=='Recast' and #cfg.tasks==count)
+    render({click='Add'})
+    assert(newest().title=='Recast' and newest().duration==390 and newest().recurring and newest().alarm)
+    status,body=request('preview','Weekly @yell:"eco & bastok" @alarm')
+    assert(status=='ready' and request('edit',body:match('^[^\n]+'))=='edited')
+    render({click='Cancel'})
+    assert(#cfg.tasks==count+1)
+end
+report('VanaList v1 validation, batch commit, expiry, replay and editor tests passed.')

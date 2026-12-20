@@ -1,6 +1,6 @@
 addon.name = 'vanalist'
 addon.author = 'Hexxys'
-addon.version = '1.6.0'
+addon.version = '1.7.0'
 addon.desc = 'A per-character task list with optional countdowns and reminders.'
 
 require('common')
@@ -16,6 +16,7 @@ local hud = require('hud')
 local items = require('itemlookup')
 local tracking = require('tracking')
 local listeners = require('listeners')
+local proposals = require('proposals')
 
 local cfg = settings.load(T{
     tasks = T{}, next_id = 1, history = T{}, retention = 100,
@@ -128,6 +129,10 @@ ashita.events.register('key_state', 'vanalist_enter_state', function(e)
     filterEnter(keys, e.size, keypadEnter, focused)
 end)
 
+ashita.events.register('plugin_event', 'vanalist_proposals', function(e)
+    if settings.logged_in then proposals.receive(ui,e) end
+end)
+
 ashita.events.register('packet_in', 'vanalist_tracking', function(e)
     local id = e.id
     if id == 0x017 and settings.logged_in and next(ui.activeChat) then
@@ -160,6 +165,7 @@ ashita.events.register('d3d_present', 'vanalist_frame', function()
             end
         end
     end
+    proposals.flush(ui,cfg,save,now)
     if listeners.flush(ui,notify) then save() end
     if now ~= lastTick then
         if tasks.tick(cfg, now, nil, notify, ui) then save() end
