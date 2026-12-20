@@ -6,6 +6,31 @@
 
 A compact task list for Ashita v4. Track errands, count kills or crafts, and get reminders on real-world or Vana’diel time. Each character has a separate list, history and HUD layout.
 
+## New in v1.6.0
+
+Get an alert when someone advertises a group. Paste this into **Add a task...** or use **+ > Listen for messages** to choose a channel and test a sample before saving.
+
+```text
+Eco Warrior @yell:"(eco | ecowarrior) & bastok & !full" @alarm
+```
+
+This watches incoming Yells for **eco** or **ecowarrior** plus **Bastok**, in any order. It skips messages containing **full**. Ashita expands auto-translate phrases into the client's language. On an English client, try `Eco (Bastok) 3/18` and `Bastok Eco-Warrior full` in **Test**. Only the first should match. The test field checks text locally without sending anything.
+
+### Chat listeners
+
+- Choose one channel per task. Use `@yell`, `@shout`, `@say`, `@tell`, `@party`, `@ls` (both linkshells) or `@listen` (all six). Follow it with a colon and a double-quoted expression. Only the message body is matched. Your own messages, addon output, system and combat messages are excluded.
+- Use `!` to exclude, `&` for AND and `|` for OR, in that order of precedence. Parentheses group alternatives. Spaces within a phrase require adjacent words. ASCII punctuation separates words. The default ignores ASCII case and matches whole words, so `eco` skips `second`. Use `@case` for case sensitivity or `@partial` for substring matches. Expressions can use up to 180 bytes.
+- Use `@sound` for a single chime or `@alarm` for the repeating alarm. Otherwise the timer audio defaults apply. Add `@chat` for a local notice. The row pulses and shows **Matched** even with audio off.
+- **Once** holds the first match until you click to acknowledge and complete. **Repeat** (`@repeat`) rearms on that click. **Continuous chime** (`@continuous`) chimes and stays armed without a click. Use it on its own without `@alarm` or `@repeat`. The cooldown between accepted matches defaults to 10 seconds. Set `@cooldown:30` for 30 seconds or `@cooldown:0` to disable it (maximum 3600 seconds). Alarm tone timing stays under **Options > Timers**.
+- Hover or right-click to see the latest match. **Send Tell** prepares a reply to the sender. If prompted, press `/` within 10 seconds. Existing drafts are preserved and you send the message yourself. Right-click also offers **Pause listening**, **Resume listening** and **Test alert**. Pausing clears the pending alert.
+- Listening continues with the HUD hidden or collapsed while logged in. No backlog is scanned. The last sender and message stay in memory only. Reloading can restore an unacknowledged alert without its message. Use separate tasks for timers, job or zone conditions and counters.
+
+```text
+Find party @yell:"(rng | ranger) & !full" @repeat @alarm
+Watch tells @tell:"invite" @sound
+Dynamis @listen:"dynamis" @continuous @cooldown:60
+```
+
 ## New in v1.5.0
 
 Use `Christmas event @midnight @repeat @alarm` to chime at each Vana'diel midnight and keep chiming until you click the task. The first click silences the current alarm. It schedules the next midnight, keeps the task open and preserves counter progress. A later click works as usual.
@@ -181,4 +206,4 @@ Ashita saves tasks and preferences under `config/addons/vanalist/<character>_<se
 
 Run `luajit tests/run.lua` from the project root for offline regression tests. The tests simulate Ashita events and ImGui interactions. In-game checks should include keyboard focus while typing, drag and scroll behavior, zoning, character changes, and the sound and chat reminders.
 
-Pushing a tag such as `v1.5.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.
+Pushing a tag such as `v1.6.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.

@@ -168,6 +168,7 @@ local im = {
         if frame.collect then table.insert(infoText, text) end
         if text == 'Buy oils' then labelX = cursorX end
     end, TextColored = function(c, t)
+        if t=='Match' or t=='No match' then frame.preview=t end
         if t == '\226\156\147' then frame.tick = c[2] > c[1] end
     end, SetKeyboardFocusHere = noop,
     Checkbox = function(label, value)
@@ -777,3 +778,126 @@ assert(changed and nextClear == now and #mixed.tasks == 4)
 changed, nextClear = tasks.clearExpired(mixed, now)
 assert(changed and nextClear == now + 10 and #mixed.tasks == 2 and mixed.tasks[1].id == 1)
 report('VanaList task, auto-clear, timer, command, HUD and character-switch tests passed.')
+dofile('tests/listeners.lua')
+do
+    render({click='Clear'})
+    render({click='Confirm clear all'})
+    assert(#cfg.tasks==0)
+    local parses,open,draft=0,false,''
+    local manager = {
+        ParseAutoTranslate=function(_,raw,brackets)
+            assert(brackets)
+            parses=parses+1
+            return (raw:gsub('<city>','{Bastok}'))
+        end,
+        IsInputOpen=function() return open and 0x11 or 0 end,
+        GetInputTextRaw=function() return draft end,
+        SetInputText=function(_,s) draft=s end,
+    }
+    local party={GetMemberName=function() return 'Player' end}
+    AshitaCore={GetChatManager=function() return manager end,
+        GetMemoryManager=function() return {GetParty=function() return party end, GetPlayer=noop, GetEntity=noop} end}
+    string.strip_colors=function(s) return s end
+    string.strip_translate=function(s) return s end
+    local function incoming(mode,body,sender,flags)
+        local e=flags or {}
+        sender=sender or 'Recruiter'
+        e.id=0x017
+        e.data=string.rep('\0',4)..string.char(mode,0,0,0)..sender..string.rep('\0',15-#sender)..body..'\0'
+        events.packet_in(e)
+    end
+    local noise=sounds
+    incoming(26,'eco <city>')
+    assert(parses==0)
+    render({click='+##timer',['##title']='Weekly',toggle='Listen for messages'})
+    render({['##expression']='(eco | ecowarrior) & bastok & !full',toggle='Alarm'})
+    render({['##sample']='Eco Warrior (Bastok)',enter='##sample',typing='##sample'})
+    assert(#cfg.tasks==0 and sounds==noise and frame.preview=='Match')
+    render({['##sample']='Bastok Eco-Warrior full'})
+    assert(frame.preview=='No match')
+    render({toggle='Repeat',click='Add'})
+    local task=newest()
+    assert(task.channel=='yell' and task.recurring and task.alarm)
+    local key='task'..task.id
+    incoming(1,'eco bastok')
+    incoming(26,'eco bastok','Player')
+    incoming(26,'eco bastok',nil,{injected=true})
+    incoming(26,'eco bastok',nil,{blocked=true})
+    assert(parses==0)
+    incoming(26,'eco <city> full')
+    render()
+    assert(not task.matched)
+    incoming(26,'Eco-Warrior <city> 3/18')
+    incoming(26,'eco bastok','Another')
+    render()
+    assert(task.matched and task.ringing and sounds==noise+1)
+    assert(not task.sender and not task.text)
+    render({id=key,menu='Send Tell##Recruiter',captions={}})
+    assert(table.concat(frame.captions):find('Eco%-Warrior {Bastok}'))
+    render()
+    open,draft=true,'/'
+    render()
+    assert(draft=='/tell Recruiter ')
+    draft='draft'
+    render({id=key,menu='Send Tell##Recruiter'})
+    render()
+    assert(draft=='draft')
+    now=now+cfg.alarm_interval
+    render()
+    assert(sounds==noise+2)
+    render({click='##task',id=key})
+    assert(not task.matched and not task.done and not task.ringing)
+    render({menu='Pause listening',id=key})
+    now=now+12
+    incoming(26,'eco bastok')
+    render()
+    assert(not task.matched and task.remindersPaused)
+    render({menu='Resume listening',id=key})
+    incoming(26,'eco bastok')
+    render()
+    assert(task.matched)
+    render({menu='Edit / timer',id=key})
+    render({click='Save',['##expression']='windurst',direction='Tell',toggle='Repeat'})
+    assert(not task.matched and task.channel=='tell' and not task.recurring and task.alarm)
+    incoming(3,'Windurst')
+    render()
+    assert(task.matched and task.ringing)
+    switch(cfg)
+    render()
+    assert(task.matched and task.ringing)
+    render({menu='Send Tell##Recruiter',id=key,captions={}})
+    assert(not table.concat(frame.captions):find('Recruiter'))
+    render({click='##task',id=key})
+    assert(task.done and not task.ringing and not cfg.history[1].matched)
+    command('/vl add Monitor @listen:"eco" @continuous @cooldown:5')
+    local continuous=newest()
+    assert(continuous.continuous and continuous.sound)
+    noise=sounds
+    for i,mode in ipairs({0,1,3,4,5,26,27}) do
+        incoming(mode,'eco')
+        render()
+        assert(sounds==noise+i and not continuous.matched)
+        now=now+1
+        incoming(mode,'eco')
+        render()
+        assert(sounds==noise+i)
+        now=now+4
+    end
+    incoming(26,'eco')
+    switch(cfg)
+    render()
+    assert(sounds==noise+7)
+    command('/vl add Shell @ls:"Bastok" @sound')
+    incoming(27,'\0<city>')
+    render()
+    assert(newest().matched and not newest().ringing)
+    render({click='##task',id='task'..newest().id})
+    assert(newest().done)
+    if jit.os=='Windows' then
+        command('/vl add Japanese @say:"あ" @sound')
+        incoming(0,'\130\160') -- Windows-932 for the hiragana character above
+        render()
+        assert(newest().matched)
+    end
+end
+report('Chat expressions, auto-translate stub, listener HUD, cooldown, draft and alarm tests passed.')

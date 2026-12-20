@@ -1,5 +1,6 @@
 -- Calendar boundaries follow Hexxys' VanaClock. All durations are Earth seconds.
 local rules = require('rules')
+local listeners = require('listeners')
 local S = {}
 local day = 3456
 -- Reuse the explicit VT parser so aliases share its boundary and overlap rules.
@@ -43,7 +44,10 @@ end
 -- Consume recognized suffixes only. A standalone final -- escapes a literal title.
 function S.parse(title)
     if title:match('%s%-%-$') then return title:sub(1,-4), {} end
-    local opts, seen, duration = {}, {}
+    local name,channel,expression = listeners.extract(title)
+    if not name then return nil,channel end
+    title = name
+    local opts, seen, duration = {channel=channel,expression=expression}, {}
     local suffix = ''
     while title ~= '' do
         local token = title:match('%S+$')
@@ -62,6 +66,11 @@ function S.parse(title)
         elseif lower:match('^@zone:') then
             key, value = 'zone', arg:sub(6):gsub('_',' ')
             if value == '' then return nil, 'Use @zone:Jeuno or a zone ID.' end
+        elseif channel and (lower == '@partial' or lower == '@case' or lower == '@continuous') then
+            key, value, rule = lower == '@case' and 'sensitive' or arg, true, true
+        elseif channel and lower:match('^@cooldown:') then
+            key, value, rule = 'cooldown', tonumber(lower:match('^@cooldown:(%d+)$') or ''), true
+            if not value or value>3600 then return nil,'Use @cooldown:0 to @cooldown:3600.' end
         elseif lower == '@repeat' then
             key, value = 'recurring', true
         elseif lower == '@chat' or lower == '@sound' or lower == '@alarm' then
@@ -97,12 +106,19 @@ function S.parse(title)
     if opts.only and not (opts.job or opts.zone) then return nil, 'Use @only with @job or @zone.' end
     local errorText = rules.validate(opts)
     if errorText then return nil, errorText end
+    if channel then
+        local match,err = listeners.compile(expression,opts.sensitive,opts.partial)
+        if not match then return nil,err end
+        if opts.daily or opts.job or opts.zone or opts.goal or opts.startVT or opts.weekday or opts.moon or duration then
+            return nil,'Use a separate task for timers, contexts and counters.'
+        end
+    end
     opts.suffix = suffix
     return title, opts, duration
 end
 
 function S.describe(t)
-    return t.title .. (t.suffix or '') .. (t.recurring and ' @repeat' or '')
+    return t.title .. (t.suffix or '') .. listeners.format(t) .. (t.recurring and ' @repeat' or '')
         .. (t.alarm and ' @alarm' or '') .. rules.format(t) .. (t.goal and (' %d/%d'):format(t.progress,t.goal) or '')
 end
 

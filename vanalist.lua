@@ -1,6 +1,6 @@
 addon.name = 'vanalist'
 addon.author = 'Hexxys'
-addon.version = '1.5.0'
+addon.version = '1.6.0'
 addon.desc = 'A per-character task list with optional countdowns and reminders.'
 
 require('common')
@@ -15,6 +15,7 @@ local visibility = require('visibility')
 local hud = require('hud')
 local items = require('itemlookup')
 local tracking = require('tracking')
+local listeners = require('listeners')
 
 local cfg = settings.load(T{
     tasks = T{}, next_id = 1, history = T{}, retention = 100,
@@ -29,10 +30,12 @@ local cfg = settings.load(T{
 })
 
 local ui = hud.new(settings.server_id)
+listeners.watch(ui,cfg)
 local tracker = tracking.new(cfg)
 local lastTick
 local function save()
     ui.rows, ui.nextClear, lastTick = nil, nil, nil
+    listeners.watch(ui,cfg)
     tracking.watch(tracker, cfg)
     settings.save()
 end
@@ -51,6 +54,7 @@ settings.register('settings', 'vanalist_settings', function(nextCfg)
     cfg = nextCfg
     tracker = tracking.new(cfg)
     ui = hud.new(settings.server_id)
+    listeners.watch(ui,cfg)
     lastTick = nil
 end)
 
@@ -126,7 +130,9 @@ end)
 
 ashita.events.register('packet_in', 'vanalist_tracking', function(e)
     local id = e.id
-    if id == 0x00A or id == 0x00B or id == 0x01D then
+    if id == 0x017 and settings.logged_in and next(ui.activeChat) then
+        listeners.receive(ui,e,gettime())
+    elseif id == 0x00A or id == 0x00B or id == 0x01D then
         tracking.packet(tracker, e, gettime())
     elseif settings.logged_in and tracking.wants(tracker, id) then
         tracking.packet(tracker, e, gettime())
@@ -139,6 +145,22 @@ ashita.events.register('d3d_present', 'vanalist_frame', function()
     items.step()
     ui.now = gettime()
     local now = math.floor(ui.now)
+    if ui.reply then
+        local reply = ui.reply
+        if ui.now >= reply.expires then
+            ui.reply = nil
+        else
+            local result = listeners.tell(reply.sender)
+            if result then
+                message(result)
+                ui.reply = nil
+            elseif not reply.prompted then
+                message('Press / within 10 seconds to draft a Tell to '..reply.sender..'.')
+                reply.prompted = true
+            end
+        end
+    end
+    if listeners.flush(ui,notify) then save() end
     if now ~= lastTick then
         if tasks.tick(cfg, now, nil, notify, ui) then save() end
         lastTick = now

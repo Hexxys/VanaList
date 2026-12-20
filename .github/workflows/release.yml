@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/addons/vanalist
-          cp vanalist.lua commands.lua tasks.lua schedule.lua rules.lua itemlookup.lua tracking.lua observations.lua wsp.lua visibility.lua hud.lua chime.wav README.md dist/addons/vanalist/
+          cp vanalist.lua commands.lua tasks.lua listeners.lua schedule.lua rules.lua itemlookup.lua tracking.lua observations.lua wsp.lua visibility.lua hud.lua chime.wav README.md dist/addons/vanalist/
           cd dist
           zip -r "VanaList-${GITHUB_REF_NAME}.zip" addons/vanalist
       - uses: softprops/action-gh-release@v2
