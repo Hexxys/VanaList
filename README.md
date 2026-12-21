@@ -8,12 +8,13 @@ A compact task list for Ashita v4. Track errands, count kills or crafts, and get
 
 ## New in v1.7.0
 
-**Optional VanaChat integration.** VanaList still runs on its own. With VanaChat 2.2.0 and VanaBridge v1, open `/vchat ask` and try “Remind me to check respawns in six minutes and thirty seconds” or “Make shopping tasks for echo drops and silent oils.”
+VanaList now accepts task suggestions from VanaChat 2.2.0 with VanaBridge v1. You can still use every standalone VanaList feature without an AI connection.
 
-- Review the details in VanaChat. **Create Task** saves one, **Add All** saves the remaining validated tasks together, and **Cancel** skips a suggestion. Timers start when saved.
-- **Edit** opens a prefilled VanaList draft. Check the options, then click **Add** or **Cancel** here. If you have a draft open already, finish it first.
-- VanaList validates shortcuts, expressions, item names and IDs locally. **Correct** edits shorthand in VanaChat. **Check again** refreshes an expired or unavailable preview. Local checks cannot verify the intended monster, the availability of an item on Horizon or progress on a weapon.
-- No AI connection, login or companion library is required to type tasks directly into VanaList. Existing lists and history stay local.
+- Ask for a reminder or a batch of up to eight tasks in plain English. Try “Remind me to check respawns in six minutes and thirty seconds.”
+- Review tasks inline. **Create Task** saves one, **Add All** saves the remaining validated tasks together, and **Cancel** skips a suggestion. Timers start when saved.
+- Use **Edit** to change shorthand in VanaChat, or **More > Open in VanaList** to review a prefilled draft in the full editor. Your existing draft stays intact.
+- VanaList checks shortcuts, listener expressions, item names and IDs locally. Expired previews can be refreshed with **Check again**. A failed validation blocks the whole batch from automatic creation.
+- To skip confirmation for new requests, enable **Create VanaList tasks without confirmation** in VanaChat’s Assistant settings. It starts off. Existing lists and history stay local.
 
 ## New in v1.6.0
 
