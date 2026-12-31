@@ -6,6 +6,12 @@
 
 A compact task list for Ashita v4. Track errands, count kills or crafts, and get reminders on real-world or Vana’diel time. Each character has a separate list, history and HUD layout.
 
+## New in v1.8.0
+
+Restart a one-time countdown directly from its row. With `Starlight @1h @alarm`, click once to silence the alarm. When the row shows **Due**, right-click and choose **Restart timer (01:00:00)**. The full hour starts when you choose Restart. The same task keeps its position, alerts and counter progress. A normal second click still completes Starlight.
+
+This also works for expired silent and single-chime countdowns. Repeating schedules and Vana'diel times keep their own timing.
+
 ## New in v1.7.0
 
 VanaList now accepts task suggestions from VanaChat 2.2.0 with VanaBridge v1. You can still use every standalone VanaList feature without an AI connection.
@@ -232,4 +238,4 @@ Ashita saves tasks and preferences under `config/addons/vanalist/<character>_<se
 
 Run `luajit tests/run.lua` from the project root for offline regression tests. The tests simulate Ashita events and ImGui interactions. In-game checks should include keyboard focus while typing, drag and scroll behavior, zoning, character changes, and the sound and chat reminders.
 
-Pushing a tag such as `v1.7.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.
+Pushing a tag such as `v1.8.0` runs the GitHub Actions test and release workflow. The resulting ZIP contains `addons/vanalist/` with the Lua files, README and original notification chime.

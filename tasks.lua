@@ -157,6 +157,19 @@ local function resetCycle(task, now)
     tasks.keep(task)
 end
 
+-- One-shot countdowns can be restarted after the alert has been handled.
+-- Preserve the task, including counter progress and any context already met.
+function tasks.canRestart(t, now)
+    return not t.done and not t.recurring and not t.ringing and t.notified
+        and t.duration and t.duration > 0 and t.due > 0 and t.due <= now
+end
+
+function tasks.restart(t, now)
+    if not tasks.canRestart(t, now) then return false end
+    t.due, t.notified = math.floor(now) + t.duration, false
+    return true
+end
+
 -- Preserve the original cadence even after several missed intervals.
 local function nextDue(t, now)
     return t.due + (math.floor((now - t.due) / t.duration) + 1) * t.duration
