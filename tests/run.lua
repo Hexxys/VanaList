@@ -168,6 +168,7 @@ local im = {
         if frame.collect then table.insert(infoText, text) end
         if text == 'Buy oils' then labelX = cursorX end
     end, TextColored = function(c, t)
+        if frame.timerId and frame.timerId==id then frame.timerText=t end
         if t=='Match' or t=='No match' then frame.preview=t end
         if t == '\226\156\147' then frame.tick = c[2] > c[1] end
     end, SetKeyboardFocusHere = noop,
@@ -202,7 +203,10 @@ local im = {
         return label == frame.click and (not frame.id or id == frame.id)
     end,
     SmallButton = function(label) return frame.small == label and id == frame.id end, BeginPopupContextItem = function() return frame.menu and id == frame.id end,
-    MenuItem = function(label) return frame.menu == label end, EndPopup = noop,
+    MenuItem = function(label)
+        if label:find('^Restart timer') then frame.restartLabel=label end
+        return frame.menu == label
+    end, EndPopup = noop,
     InputTextWithHint = function(label, hint, buf)
         if label == '##title' then assert(hint == 'Add a task...' or hint == 'Edit task') end
         item = label
@@ -730,8 +734,25 @@ now=now+3
 render()
 assert(single.ringing)
 local leftClick={click='##task',id='task'..single.id}
-render(leftClick)
-assert(not single.ringing and not single.done)
+do
+    local restart={id=leftClick.id,menu='Restart timer (00:00:03)',timerId=leftClick.id}
+    render(restart)
+    assert(not restart.restartLabel and single.ringing)
+    render(leftClick)
+    assert(not single.ringing and not single.done)
+    now=now+4
+    render()
+    local before,noise=saves,sounds
+    render(restart)
+    assert(restart.restartLabel==restart.menu and restart.timerText=='00:00:03')
+    assert(saves==before+1 and single.due==math.floor(now)+3 and not single.notified)
+    render({id=leftClick.id,menu=restart.menu})
+    assert(not frame.restartLabel and saves==before+1)
+    now=now+3
+    render()
+    assert(single.ringing and sounds==noise+1)
+    render(leftClick)
+end
 render(leftClick)
 assert(single.done)
 -- Timer audio defaults are optional and mutually exclusive.

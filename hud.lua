@@ -488,6 +488,12 @@ local function context(ui, cfg, task, save)
     if im.IsItemClicked(1) then ui.contextId = task.id end
     if not im.BeginPopupContextItem('actions') then return end
     ui.contextId = task.id
+    if tasks.canRestart(task, ui.now) then
+        if im.MenuItem('Restart timer (' .. tasks.remaining(task.duration) .. ')') and tasks.restart(task, ui.now) then
+            ui.times[task.id] = nil
+            save()
+        end
+    end
     if task.channel and not task.done then
         local state = ui.listeners[task.id]
         if state and state.sender then
@@ -693,7 +699,7 @@ local function row(ui, cfg, task, save, now, height, hovered)
             lastMatch(state)
         end
         im.PopTextWrapPos()
-        local action = 'Click to complete  /  Right-click to edit'
+        local action = 'Click to complete'
         if task.matched then
             action = task.recurring and 'Click to listen again' or 'Click to acknowledge and complete'
         elseif task.ringing then
@@ -701,7 +707,12 @@ local function row(ui, cfg, task, save, now, height, hovered)
         elseif task.done then
             action = 'Click to delete  /  Right-click to restore'
         elseif task.goal and task.progress < task.goal then
-            action = 'Click to add 1  /  Right-click for options'
+            action = 'Click to add 1'
+        end
+        if not (task.done or task.ringing or task.matched) then
+            local option = tasks.canRestart(task, ui.now) and 'restart timer'
+                or (task.goal and task.progress < task.goal and 'see options' or 'edit')
+            action = action .. '  /  Right-click to ' .. option
         end
         im.TextColored(colors.muted, action)
         im.EndTooltip()
@@ -853,6 +864,8 @@ local infoPages = {
           'End a task with a space and @ followed by a duration. Press Enter to start the countdown. The timer is removed from the task name.' },
         { 'Duration shortcuts',
           'd = days    h = hours    m = minutes    s = seconds\n@45s     @15m     @2h30m     @1d12h\nUse whole numbers from 1 second to 365 days. Keep the shorthand together without spaces.' },
+        { 'Restart a timer',
+          'When a one-time countdown is Due, right-click it and choose Restart timer for the full duration from now. If the alarm is ringing, click once to silence it first.' },
         { 'Change a timer',
           'Right-click a task and choose Edit / timer. Adding a new @duration restarts the timer. Leave the timer blank to keep it, or click Remove and save. Use only one timer per task.' },
         { 'Alarms', 'Try Christmas event @midnight @repeat @alarm. Use @alarm instead of @sound to chime until clicked. Click to silence and start the next repeat. Vana times stay on the game clock. Uncheck Wait for acknowledgement under Options > Timers for fixed intervals.' },

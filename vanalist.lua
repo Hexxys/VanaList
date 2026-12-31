@@ -1,6 +1,6 @@
 addon.name = 'vanalist'
 addon.author = 'Hexxys'
-addon.version = '1.7.0'
+addon.version = '1.8.0'
 addon.desc = 'A per-character task list with optional countdowns and reminders.'
 
 require('common')
